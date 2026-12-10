@@ -16,6 +16,7 @@ import party.morino.fukurou.result.model.run.Summary
 import party.morino.fukurou.result.model.session.LogInfo
 import party.morino.fukurou.result.model.session.LogKind
 import party.morino.fukurou.result.model.session.SessionInfo
+import party.morino.fukurou.result.model.step.HttpExchangeInfo
 import party.morino.fukurou.result.model.suite.PlayerInfo
 import party.morino.fukurou.result.model.suite.PluginInfo
 import party.morino.fukurou.result.model.suite.SelectionInfo
@@ -201,6 +202,12 @@ internal class RunRecorder(
     @Synchronized
     override fun screenshotTaken(testId: String, info: ScreenshotInfo, provisionalStepId: Long?) {
         test(testId)?.addScreenshot(info, provisionalStepId)
+    }
+
+    /** http ステップの要求と応答。 */
+    @Synchronized
+    override fun httpExchanged(testId: String, info: HttpExchangeInfo, provisionalStepId: Long) {
+        test(testId)?.setHttpExchange(info, provisionalStepId)
     }
 
     /** テストの終了。result.json を書き直す。 */

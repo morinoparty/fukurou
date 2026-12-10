@@ -20,6 +20,7 @@ import party.morino.fukurou.result.model.enums.StepStatus
  * @property repeat repeat ブロックの中なら外側から順に何回目か（空の一覧は不可）
  * @property startedAt 開始時刻（ミリ秒精度）
  * @property finishedAt 終了時刻（ミリ秒精度）
+ * @property http http アクションのときだけ要求と応答
  */
 @Serializable
 public data class StepResult(
@@ -37,6 +38,7 @@ public data class StepResult(
     val repeat: List<RepeatInfo>? = null,
     val startedAt: String? = null,
     val finishedAt: String? = null,
+    val http: HttpExchangeInfo? = null,
 ) {
     init {
         // fixture 名は phase と対応していないと、ビューアの折りたたみの見出しが食い違う

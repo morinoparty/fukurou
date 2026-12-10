@@ -24,6 +24,7 @@ import party.morino.fukurou.result.model.run.MinecraftInfo
 import party.morino.fukurou.result.model.run.ResultV2
 import party.morino.fukurou.result.model.session.LogInfo
 import party.morino.fukurou.result.model.session.LogKind
+import party.morino.fukurou.result.model.step.HttpExchangeInfo
 import party.morino.fukurou.result.model.step.ParallelInfo
 import party.morino.fukurou.result.model.step.RepeatInfo
 import party.morino.fukurou.result.model.step.StepPhase
@@ -120,6 +121,14 @@ class ResultSchemaTest {
         recorder.screenshotTaken("greeting", ScreenshotInfo("Alice", "shot", shot, 854, 480), 3)
         recorder.stepFinished("greeting", step(3, "Alice", "screenshot", "shot", lane = 0).done(screenshot = shot))
         recorder.blockFinished("greeting", 0)
+        // 応答の来なかった要求と、応答で置き換えた要求
+        recorder.stepStarted("greeting", step(5, "server", "http", "GET api /health"))
+        recorder.httpExchanged("greeting", HttpExchangeInfo("GET", "http://127.0.0.1:23456/health"), 5)
+        recorder.stepFinished("greeting", step(5, "server", "http", "GET api /health").done())
+        recorder.stepStarted("greeting", step(6, "server", "http", "POST api /token"))
+        recorder.httpExchanged("greeting", HttpExchangeInfo("POST", "http://127.0.0.1:23456/token", requestBody = "{}"), 6)
+        recorder.httpExchanged("greeting", HttpExchangeInfo("POST", "http://127.0.0.1:23456/token", 200, "{}", "ok"), 6)
+        recorder.stepFinished("greeting", step(6, "server", "http", "POST api /token").done())
         recorder.stepStarted("greeting", step(4, "server", "wait_for_log", "stamp sent"))
         recorder.stepFinished("greeting", step(4, "server", "wait_for_log", "stamp sent").done(StepStatus.FAILED, "no line matched"))
         recorder.testFinished(
@@ -160,12 +169,19 @@ class ResultSchemaTest {
         val broken = ObjectMapper().readTree(text).also { (it as ObjectNode).put("status", "bogus") }
         assertTrue(schema.validate(broken).isNotEmpty())
 
+        // プロキシの run は種類の id が paper ではない。id の形でない値は違反になる
+        fun withServer(id: String) = ObjectMapper().readTree(text).also { (it["minecraft"] as ObjectNode).put("server", id) }
+        assertTrue(schema.validate(withServer("velocity")).isEmpty())
+        assertTrue(schema.validate(withServer("Not an id")).isNotEmpty())
+
         // 形の確認: parallel のステップはレーン 0 が先、スクリーンショットは付け直した添字を指す
         val greeting = result.tests.first { it.id == "greeting" }
-        assertEquals(listOf(null, 0, 1, null), greeting.steps.map { it.parallel?.lane })
-        assertEquals(listOf(listOf(RepeatInfo(0, 1, 1)), null, null, null), greeting.steps.map { it.repeat })
+        assertEquals(listOf(null, 0, 1, null, null, null), greeting.steps.map { it.parallel?.lane })
+        assertEquals(listOf(listOf(RepeatInfo(0, 1, 1)), null, null, null, null, null), greeting.steps.map { it.repeat })
         assertEquals(1, greeting.screenshots.single().stepIndex)
-        assertEquals(3, greeting.failure?.stepIndex)
+        assertEquals(5, greeting.failure?.stepIndex)
+        assertEquals(listOf(null, null, null, null, 200, null), greeting.steps.map { it.http?.status })
+        assertEquals("GET", greeting.steps[3].http?.method)
         assertEquals(RunStatus.ERROR, result.status)
         assertEquals(listOf(TestStatus.FAILED, TestStatus.FAILED, TestStatus.SKIPPED), result.tests.map { it.status })
         assertEquals(listOf(listOf("greeting"), listOf("fresh")), result.sessions.map { it.tests })
