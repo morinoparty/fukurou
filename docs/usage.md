@@ -617,7 +617,7 @@ suspend fun health(server: GameServer) {
 - `file(path, content)` writes `content` as it is (UTF-8) to `path` inside the server directory, again for every session. Absolute paths and `..` are a `SetupException`. Files go on top of the `serverFiles` directories, in declaration order, and the files fukurou manages (`server.properties`, `eula.txt`, the agent's configuration) go on top of those. The content is not written to `harness.log` or `result.json`, so it may hold a database password; read such values with `System.getenv`.
 - `configure()` can run more than once per test run, and `port` may return another number each time. Use the number only inside that `configure()` call, and `server.http(name)` in tests.
 
-`HttpTarget` (`server.http(name)`; an undeclared name is an `IllegalArgumentException`):
+`HttpTarget` (`server.http(name, recordBodies = true)`; an undeclared name is an `IllegalArgumentException`):
 
 | Member | Description |
 | --- | --- |
@@ -628,7 +628,7 @@ suspend fun health(server: GameServer) {
 
 They return an `HttpReply` with `status`, `headers`, `text` (decoded with the charset of `Content-Type`, else UTF-8), `header(name)` (case-insensitive, first value) and `json()` (an `AssertionError` when the body is not JSON). A 4xx or 5xx status is a normal reply, and redirects are not followed. A refused or broken connection or a timeout is an `HttpConnectionError`, which is an `AssertionError`, so `eventually` retries it while the plugin starts.
 
-Every request is recorded as a step with the method, URL, status and the first 4096 characters of both bodies. **Results are often published, so do not put real credentials in the URL or the body.** Headers are never recorded. Attempts inside `eventually` only leave the method, path and status in `harness.log`; to keep the last reply in `result.json`, send the request once more after `eventually`.
+Every request is recorded as a step with the method, URL, status and the first 4096 characters of both bodies. **Results are often published, so do not put real credentials in the URL or the body.** Headers are never recorded. When the API puts credentials in its bodies (for example a token endpoint), use `server.http(name, recordBodies = false)`: requests through that target are still recorded with the method, URL and status, but `requestBody` and `responseBody` stay `null`, and the failure message of `json()` does not quote the body. The URL is still recorded, and so is whatever your own code prints or puts in an assertion: `assertEquals("ok", reply.text)` shows `text` when it fails. Attempts inside `eventually` only leave the method, path and status in `harness.log`; to keep the last reply in `result.json`, send the request once more after `eventually`.
 
 ### Flow
 

@@ -25,12 +25,14 @@ import kotlin.time.Duration
  *
  * @property host ステップの記録先を探すサーバー
  * @property name ServerSpec.port に渡した名前
+ * @property recordBodies 要求と応答の本文を result.json に残すか
  * @property checkServer サーバーのプロセスの生存確認（死んでいれば ServerUnavailableException）
  */
 internal class HttpAccess(
     private val host: StepHost,
     private val name: String,
     override val port: Int,
+    private val recordBodies: Boolean,
     private val checkServer: () -> Unit,
 ) : HttpTarget {
     override val baseUri: URI = URI.create("http://127.0.0.1:$port")
@@ -64,8 +66,8 @@ internal class HttpAccess(
                     method = method,
                     url = request.uri().toString(),
                     status = reply?.status,
-                    requestBody = body?.take(RECORDED_BODY),
-                    responseBody = reply?.text?.take(RECORDED_BODY),
+                    requestBody = body?.take(RECORDED_BODY).takeIf { recordBodies },
+                    responseBody = reply?.text?.take(RECORDED_BODY).takeIf { recordBodies },
                 )
                 run.host.observer.httpExchanged(run.testId, info, stepId)
             }
@@ -100,7 +102,7 @@ internal class HttpAccess(
         }
         val headers = response.headers()
         val charset = charsetOf(headers.firstValue(CONTENT_TYPE).orElse(null))
-        return HttpReply(response.statusCode(), headers.map(), String(response.body(), charset))
+        return HttpReply(response.statusCode(), headers.map(), String(response.body(), charset), recordBodies)
     }
 
     companion object {

@@ -86,7 +86,8 @@ class HttpTargetTest {
         host.harnessScope.cancel()
     }
 
-    private fun target(port: Int = plugin.address.port, checkServer: () -> Unit = {}) = HttpAccess(host, "api", port, checkServer)
+    private fun target(port: Int = plugin.address.port, recordBodies: Boolean = true, checkServer: () -> Unit = {}) =
+        HttpAccess(host, "api", port, recordBodies, checkServer)
 
     /** path への要求に handler で答える。 */
     private fun on(path: String, handler: (HttpExchange) -> Unit) {
@@ -270,6 +271,27 @@ class HttpTargetTest {
         val written = ResultWriter.JSON.encodeToString(ResultV2.serializer(), host.recorder.build())
         assertFalse("s3cret" in written || "Authorization" in written)
         assertTrue(host.logs.none { "s3cret" in it })
+    }
+
+    @Test
+    @DisplayName("recordBodies = false keeps the bodies out of the results, the failures and the log")
+    fun bodiesNotRecorded() {
+        // JSON として読み始められる本文と、そうでない本文（解析の例外のメッセージに本文が入る）
+        on("/token") { it.reply(200, """{"token":"s3cret-reply", oops}""") }
+        on("/word") { it.reply(200, "s3cret-reply") }
+        val paths = listOf("/token", "/word")
+        val replies = inTest { paths.map { target(recordBodies = false).post(it, "s3cret-request") } }
+        assertEquals("s3cret-reply", replies.last().text)
+        for (reply in replies) {
+            val error = assertThrows<AssertionError> { reply.json() }
+            assertTrue("HTTP 200" in error.message!!, error.message)
+            assertFalse("s3cret" in error.stackTraceToString(), error.stackTraceToString())
+        }
+        val urls = paths.map { "http://127.0.0.1:${plugin.address.port}$it" }
+        assertEquals(urls.map { HttpExchangeInfo("POST", it, 200) }, steps().map { it.http })
+        val written = ResultWriter.JSON.encodeToString(ResultV2.serializer(), host.recorder.build())
+        assertFalse("s3cret" in written, written)
+        assertTrue(host.logs.none { "s3cret" in it }, host.logs.toString())
     }
 
     @Test

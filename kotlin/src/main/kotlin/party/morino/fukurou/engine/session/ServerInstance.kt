@@ -661,11 +661,11 @@ internal class ServerInstance private constructor(
 
     // --- HTTP ------------------------------------------------------------------------
 
-    override fun http(port: String): HttpTarget {
+    override fun http(port: String, recordBodies: Boolean): HttpTarget {
         val number = requireNotNull(definition.ports[port]) {
             "port '$port' is not declared on $resultId; declared ports: ${definition.ports.keys.joinToString(", ").ifEmpty { "none" }}"
         }
-        return HttpAccess(this, port, number, ::checkServerAlive)
+        return HttpAccess(this, port, number, recordBodies, ::checkServerAlive)
     }
 
     // --- ログ ------------------------------------------------------------------------

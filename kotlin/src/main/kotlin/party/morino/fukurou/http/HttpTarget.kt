@@ -11,6 +11,7 @@ import kotlin.time.Duration.Companion.seconds
  * リダイレクトも追わない。つながらない・切れた・時間切れは [HttpConnectionError]（eventually が再試行する）。
  *
  * URL と本文は result.json に残る。ヘッダーは残さないので、資格情報はヘッダーに入れる。
+ * 本文に資格情報が入る API では GameServer.http(portName, recordBodies = false) にすると、本文だけを残さない。
  */
 public interface HttpTarget {
     /** ServerSpec.port が決めた番号。 */

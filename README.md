@@ -458,7 +458,7 @@ suspend fun health(server: GameServer) {
 Limits:
 
 - Requests only go to `127.0.0.1` on ports declared with `port`. Redirects are not followed.
-- The URL, the status and the first 4096 characters of both bodies are recorded in `result.json`, which is often published. Headers are never recorded, so put credentials there.
+- The URL, the status and the first 4096 characters of both bodies are recorded in `result.json`, which is often published. Headers are never recorded, so put credentials there. If the bodies themselves hold credentials, use `server.http("api", recordBodies = false)`.
 
 See [HTTP and files](docs/usage.md#http-and-files).
 

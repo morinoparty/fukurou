@@ -13,11 +13,13 @@ import kotlinx.serialization.json.JsonPrimitive
  * @property status 状態コード
  * @property headers ヘッダー（同じ名前の値は届いた順）
  * @property text 本文。文字コードは Content-Type の charset、無ければ UTF-8
+ * @property showBody 失敗のメッセージに本文を載せてよいか（GameServer.http の recordBodies）
  */
 public class HttpReply internal constructor(
     public val status: Int,
     public val headers: Map<String, List<String>>,
     public val text: String,
+    private val showBody: Boolean = true,
 ) {
     /** ヘッダーの最初の値。名前の大文字と小文字は区別しない。 */
     public fun header(name: String): String? =
@@ -28,6 +30,8 @@ public class HttpReply internal constructor(
         try {
             Json.parseToJsonElement(text).also(::requireStrict)
         } catch (error: SerializationException) {
+            // 解析の例外のメッセージにも本文の一部が入り、harness.log と JUnit の報告に残るので、載せないなら原因にも付けない
+            if (!showBody) throw AssertionError("the response (HTTP $status) is not JSON; its body is not shown because of recordBodies = false")
             throw AssertionError("the response (HTTP $status) is not JSON: ${text.take(BODY_PREVIEW)}", error)
         }
 

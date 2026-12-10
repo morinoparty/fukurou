@@ -8,8 +8,8 @@ import kotlinx.serialization.Serializable
  * @property method メソッド
  * @property url クエリを含む URL
  * @property status 状態コード。応答が無ければ null
- * @property requestBody 要求の本文の先頭 4096 文字。本文が無ければ null
- * @property responseBody 応答の本文の先頭 4096 文字。応答が無ければ null
+ * @property requestBody 要求の本文の先頭 4096 文字。本文が無いか、recordBodies = false なら null
+ * @property responseBody 応答の本文の先頭 4096 文字。応答が無いか、recordBodies = false なら null
  */
 @Serializable
 public data class HttpExchangeInfo(

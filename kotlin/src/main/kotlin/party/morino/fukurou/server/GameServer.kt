@@ -127,8 +127,12 @@ public interface GameServer : ForwardingAudience, AutoCloseable {
      */
     public suspend fun <R> run(timeout: Duration = 30.seconds, block: ServerBlock<R>): R
 
-    /** ServerSpec.port(port) で決めたポートへの HTTP。宣言していない名前は一覧つきの IllegalArgumentException。 */
-    public fun http(port: String): HttpTarget
+    /**
+     * ServerSpec.port(port) で決めたポートへの HTTP。宣言していない名前は一覧つきの IllegalArgumentException。
+     *
+     * @param recordBodies 要求と応答の本文を result.json に残すか。本文にトークンなどが入る API では false にする
+     */
+    public fun http(port: String, recordBodies: Boolean = true): HttpTarget
 
     /** ステップを phase=fixture / fixture=name で記録する。名前は ^[A-Za-z0-9][A-Za-z0-9_.-]*$。 */
     public suspend fun <T> fixture(name: String, block: suspend GameServer.() -> T): T
