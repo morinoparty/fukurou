@@ -31,12 +31,15 @@ internal object VanillaResetPlanner : ResetPlanner {
      */
     const val EFFECT_AMPLIFIER: Int = 10
 
-    override fun plan(participants: List<PlayerProfile>, reset: Isolation.Reset): List<CommandCall> {
+    override fun plan(participants: List<PlayerProfile>, reset: Isolation.Reset, keepLoaded: Boolean): List<CommandCall> {
         // スロット番号は参加順で固定し、テストが変わっても同じプレイヤーが同じ場所に立つようにする
         val spawns = participants.mapIndexed { index, profile ->
             profile.name to (reset.spawns[profile.name] ?: defaultSlot(index))
         }.toMap()
         val calls = mutableListOf<CommandCall>()
+
+        // 0. 誰も居ないサーバーではアリーナのチャンクが読み込まれず fill が失敗するので、先に読み込んだままにする
+        if (keepLoaded) reset.arena?.let { calls += VanillaCommands.forceLoad(low(it), high(it)) }
 
         // 1. 参加プレイヤーを移す（fill より前）
         for (profile in participants) {
@@ -70,10 +73,16 @@ internal object VanillaResetPlanner : ResetPlanner {
     /** spawns に無いプレイヤーの位置。x を 2 ブロックずつずらして横に並べる。 */
     fun defaultSlot(index: Int): Location = Location(0.5 + 2 * index, SLOT_Y, SLOT_Z, 0f, 0f)
 
+    /** アリーナの x, z の最小。 */
+    private fun low(arena: Arena): Int = -(arena.size / 2)
+
+    /** アリーナの x, z の最大。 */
+    private fun high(arena: Arena): Int = low(arena) + arena.size - 1
+
     /** 原点を中心とした size×size、地表から height ブロックの範囲を空気にし、地面を 4 層で敷き直す。 */
     fun arenaCommands(arena: Arena): List<CommandCall> {
-        val low = -(arena.size / 2)
-        val high = low + arena.size - 1
+        val low = low(arena)
+        val high = high(arena)
         val top = GROUND_Y + arena.height - 1
 
         fun fill(yFrom: Int, yTo: Int, block: String) = CommandCall("fill $low $yFrom $low $high $yTo $high $block")

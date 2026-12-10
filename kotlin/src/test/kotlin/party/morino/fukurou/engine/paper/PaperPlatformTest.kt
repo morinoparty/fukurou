@@ -54,6 +54,7 @@ class PaperPlatformTest {
     fun patternsAndChannel() {
         assertTrue(platform.readyPattern.containsMatchIn("[12:00:05 INFO]: Done (4.2s)! For help, type \"help\""))
         assertTrue(platform.joinedPattern("Alice").containsMatchIn("[12:00:06 INFO]: Alice joined the game"))
+        assertTrue(platform.leftPattern("Alice").containsMatchIn("[12:00:07 INFO]: Alice left the game"))
         assertTrue(runBlocking { platform.confirmReady(null) })
         val provisioned = Provisioned(listOf("java"), Path.of("."), emptyMap(), InetSocketAddress("127.0.0.1", 1), ChannelEndpoint.Rcon(1, "x"), null)
         assertTrue(platform.openChannel(provisioned) is RconChannel)

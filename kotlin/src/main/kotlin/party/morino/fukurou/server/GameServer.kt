@@ -44,14 +44,17 @@ public interface GameServer : ForwardingAudience, AutoCloseable {
     /** クライアントの接続先（127.0.0.1:<port>）。 */
     public val joinAddress: InetSocketAddress
 
-    /** 参加済みのプレイヤー（参加順）。 */
+    /** 参加済みのプレイヤー（参加順）。プロキシの後ろのサーバーでは、今そこに居るプレイヤーだけ。 */
     public val players: List<Player>
 
     /** サーバーのコンソールの記録。テストごとの窓で見る。 */
     public val log: LogView
 
-    /** プロキシ（Velocity）の後ろのサーバー。Paper は常に空（§10）。 */
+    /** プロキシ（Velocity）の後ろのサーバー（宣言順。最初が入口）。Paper は常に空。 */
     public val backends: List<GameServer> get() = emptyList()
+
+    /** プロキシの後ろのサーバー。label は ServerSpec.backend で宣言した名前（"res"）。無ければ一覧つきの IllegalArgumentException。 */
+    public fun backend(label: String): GameServer
 
     /** プレイヤーを参加させる。クライアントは JVM 全体で 1 台ずつ起動する。 */
     public suspend fun join(profile: PlayerProfile): Player
@@ -114,6 +117,14 @@ public interface GameServer : ForwardingAudience, AutoCloseable {
      * （execute ステップ）。戻り値が null なら JsonNull。タスクが投げたら ServerTaskException。
      */
     public suspend fun execute(task: String, args: JsonElement? = null, timeout: Duration = 30.seconds): JsonElement
+
+    /**
+     * block をサーバーのメインスレッドで動かし、戻り値を返す（run ステップ）。block の中では Bukkit API とテスト対象のプラグインのクラスを直接呼べる。
+     *
+     * 外の値はコピーで渡り、戻り値もコピーで返る（[ServerBlock]）。block が AssertionError を投げたら ServerAssertionError、
+     * それ以外は ServerTaskException。直列化できない値（テストクラスの this や Player）を使うと、送る前に IllegalArgumentException。
+     */
+    public suspend fun <R> run(timeout: Duration = 30.seconds, block: ServerBlock<R>): R
 
     /** ステップを phase=fixture / fixture=name で記録する。名前は ^[A-Za-z0-9][A-Za-z0-9_.-]*$。 */
     public suspend fun <T> fixture(name: String, block: suspend GameServer.() -> T): T

@@ -207,8 +207,8 @@
           "type": "string"
         },
         "server": {
-          "const": "paper",
           "default": "paper",
+          "pattern": "^[a-z][a-z0-9]*$",
           "title": "Server",
           "type": "string"
         },

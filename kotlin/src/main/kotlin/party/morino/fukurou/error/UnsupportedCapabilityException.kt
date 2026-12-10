@@ -8,8 +8,10 @@ package party.morino.fukurou.error
  *
  * @property typeId サーバーの種類の id（"paper" など）
  * @property capability 足りない能力やメソッドの名前
+ * @param hint 代わりに使うもの（メッセージに添える）
  */
 public class UnsupportedCapabilityException(
     public val typeId: String,
     public val capability: String,
-) : UnsupportedOperationException("$typeId does not support $capability")
+    hint: String? = null,
+) : UnsupportedOperationException("$typeId does not support $capability" + hint?.let { "; $it" }.orEmpty())

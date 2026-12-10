@@ -6,6 +6,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import party.morino.fukurou.Fukurou
+import party.morino.fukurou.FukurouConfig
+import party.morino.fukurou.player.PlayerProfile
+import party.morino.fukurou.server.ServerDefinition
+import party.morino.fukurou.server.ServerSpec
+import party.morino.fukurou.server.paper.Paper
+import party.morino.fukurou.server.velocity.Velocity
 
 class MemoryBudgetTest {
     /** 退避の候補（名前と見積もり、古い順に並べて渡す）。 */
@@ -18,6 +25,24 @@ class MemoryBudgetTest {
         assertEquals(2798L + 2 * 2436, MemoryBudget.estimateMb("2G", "1536M", 2))
         assertEquals(1L, MemoryBudget.heapMb("1048576"))
         assertThrows<IllegalArgumentException> { MemoryBudget.heapMb("two gigs") }
+    }
+
+    @Test
+    @DisplayName("a network counts the proxy, every backend and each client once")
+    fun network() {
+        val fukurou = Fukurou(FukurouConfig.fromSources(emptyMap(), emptyMap()))
+        val spec = ServerSpec(Velocity(Paper("26.3"))).apply {
+            label = "tazuna"
+            listOf("res", "main").forEach { backend(it) { serverHeap = "1G" } }
+        }
+        val definition = ServerDefinition(fukurou, spec, listOf(PlayerProfile("Alice")))
+        assertEquals((512L + 750) + 2 * (1024 + 750) + (1536 + 900), MemoryBudget.estimateMb(definition))
+        assertEquals(7246L, MemoryBudget.estimateMb(definition))
+        // 古い run の片付けで、バックエンドの run も残す
+        assertEquals(
+            listOf("velocity-26.3-tazuna", "paper-26.3-tazuna-res", "paper-26.3-tazuna-main"),
+            LeaseRegistry.runIdsOf(definition),
+        )
     }
 
     @Test

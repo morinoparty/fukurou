@@ -36,11 +36,35 @@ public interface Player : Audience, Identified {
     /** オフラインモードの UUID（UUID.nameUUIDFromBytes("OfflinePlayer:<name>")）。 */
     public val uuid: UUID
 
-    /** join を呼んだサーバー。 */
+    /** join を呼んだサーバー。プロキシのネットワークではプロキシ。 */
     public val server: GameServer
+
+    /**
+     * 今居るサーバー。プロキシの後ろを移動すると変わる（移動の途中では最後に居た場所）。プロキシが無ければ server と同じ。
+     *
+     * サーバー側の操作（teleport・state・give・Audience など）は、呼んだ時点のこのサーバーへ送る。
+     */
+    public val currentServer: GameServer
 
     /** クライアントの logs/latest.log。テストごとの窓で見る。 */
     public val log: LogView
+
+    // --- サーバー間の移動と、抜けて入り直すこと ---
+
+    /** チャット欄から /server <label> を送り、移動が終わるまで待つ（switch_server）。既に居れば何もしない。 */
+    public suspend fun switchTo(label: String, timeout: Duration = 60.seconds)
+
+    /**
+     * テスト以外（プラグインの転送など）が起こした移動が終わり、label のサーバーにだけ居る状態になるまで待つ（await_server）。
+     * 呼ぶ前に終わっていてもよい。時間切れは AssertionError。
+     */
+    public suspend fun awaitServer(label: String, timeout: Duration = 60.seconds)
+
+    /** クライアントを終了してサーバーから抜ける（leave）。rejoin までは入力も状態の取得も IllegalStateException。 */
+    public suspend fun leave()
+
+    /** leave したクライアントを起動し直して参加する（rejoin）。プロキシのネットワークでは入口のサーバーに入る。 */
+    public suspend fun rejoin()
 
     // --- クライアントへの入力（このプレイヤー専用の Xvfb に xdotool で送る）。ここでは Adventure を使わない ---
 

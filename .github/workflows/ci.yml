@@ -192,7 +192,8 @@ jobs:
 
   e2e:
     # 本物の Paper と Minecraft クライアントで e2eTest（SmokeTest、2 台同時の MultiServerTest、
-    # エージェント経由の状態・イベント・execute と入力を組み合わせる V3Test）を、
+    # エージェント経由の状態・イベント・execute と入力を組み合わせる V3Test、
+    # Velocity の後ろの 2 台を移動する NetworkTest（stable のときだけ））を、
     # 利用者と同じルートのアクション（uses: ./）で実行する。最新の stable と最新の alpha（同じなら 1 つ）
     name: e2e (Minecraft ${{ matrix.minecraft-version }}, ${{ matrix.paper-channel }})
     needs: versions

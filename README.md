@@ -368,6 +368,20 @@ These are top-level functions in `party.morino.fukurou`. `repeat` shares its nam
 - With `import party.morino.fukurou.repeat` or `import party.morino.fukurou.*`, an unqualified `repeat` is fukurou's. A star import takes priority over Kotlin's default imports, so it replaces **every** unqualified `repeat` in the file, and fukurou's `repeat` cannot be nested and only runs in suspend code. Write `kotlin.repeat(n) { … }` for a plain loop in such a file.
 - Without either import, Kotlin's own `repeat` is used. It also runs the block, but records no `repeat` information.
 
+### Several servers behind a proxy
+
+```kotlin
+override fun type(config: FukurouConfig): ServerType = Velocity.fromProperties(config)
+
+override fun ServerSpec.configure() {
+    listOf("lobby", "game").forEach { name ->
+        backend(name) { plugins { underTest(PluginSource.systemProperty("myplugin")) } }
+    }
+}
+```
+
+One real client moves between the servers with `alice.switchTo("game")`, or is moved by your plugin (`alice.awaitServer("game")`). See [Networks](docs/usage.md#networks).
+
 ### Screenshots and image comparison
 
 ```kotlin
@@ -431,7 +445,7 @@ The format of `result.json` and of the viewer's `manifest.json` is described in 
 
 - **Plugin state is not reset for you.** fukurou resets the world, inventories and clients between tests, but not your plugin's own state (cooldowns, player data, anything it persists). Reset it in `setUp` (a command or a companion task), or use `@FreshServer` for a test that truly needs a clean slate.
 - Rendering is done in software by Mesa, so it is slow, and particles, lighting and animations are not pixel-deterministic. Compare screenshots with a tolerance and ignore regions.
-- Only Paper servers are supported.
+- Only Paper servers, alone or behind a Velocity proxy, are supported. Plugins on the proxy are not.
 - The arena reset assumes a flat world (`y = -64..-61`). If you bring your own world with `serverFiles`, use `Isolation.Reset(arena = null)` or `Isolation.None`.
 
 ## License

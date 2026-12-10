@@ -52,7 +52,8 @@ internal object StepRunner {
     ): T {
         val scope = StepScope.current()
         val run = resolve(scope, host)
-        return stepIn(run, scope, host, on, action, label, inputPlayer, screenshotOf, body = body)
+        val prefixed = host?.stepLabelPrefix.orEmpty() + label
+        return stepIn(run, scope, host, on, action, prefixed, inputPlayer, screenshotOf, body = body)
     }
 
     /**
@@ -130,7 +131,7 @@ internal object StepRunner {
             }
         }
         val lane = scope?.lane
-        val event = begin(run, scope, on, action, label)
+        val event = begin(run, scope, on, action, host?.stepLabelPrefix.orEmpty() + label)
         val started = System.nanoTime()
         try {
             return body().also { finish(run, event, StepStatus.PASSED, started, null, null) }
@@ -276,14 +277,15 @@ internal object StepRunner {
      */
     fun deadlineOf(host: StepHost): TestDeadline? = resolve(StepScope.currentBlocking(), host)?.deadline
 
-    /** 記録先を決める。スコープのテストがこのサーバーのものならそれ、違えばこのサーバーで実行中のテスト。 */
+    /** 記録先を決める。スコープのテストがこのサーバー（の testHost）のものならそれ、違えばそこで実行中のテスト。 */
     private fun resolve(scope: StepScope?, host: StepHost?): TestRun? {
+        val target = host?.testHost
         if (scope != null) {
             // 記録しないスコープ（onStarted など）の中では、実行中のテストがあっても記録しない
             val run = scope.run ?: return null
-            if (host == null || run.host === host) return run
+            if (target == null || run.host === target) return run
         }
-        return if (host == null) ActiveTests.all().firstOrNull() else ActiveTests.on(host)
+        return if (target == null) ActiveTests.all().firstOrNull() else ActiveTests.on(target)
     }
 
     /** stepStarted を送り、実行中のステップとして覚える。 */

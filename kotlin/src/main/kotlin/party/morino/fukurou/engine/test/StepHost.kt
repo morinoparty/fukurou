@@ -15,6 +15,12 @@ internal interface StepHost {
     /** result id（レーンのコルーチン名やハーネスログに使う）。 */
     val resultId: String
 
+    /** ステップを記録するテストが走るサーバー。プロキシの後ろのサーバーではプロキシ、それ以外は自分。 */
+    val testHost: StepHost get() = this
+
+    /** testHost のテストに記録するときに label の頭に付けるもの（プロキシの後ろのサーバーなら "res: "）。 */
+    val stepLabelPrefix: String get() = ""
+
     /** 記録係。 */
     val observer: RunObserver
 

@@ -40,13 +40,14 @@ internal class ServerBoot(
 ) {
     /**
      * 穏やかに止める: 種類の停止要求 → 60 秒待つ → プロセスグループを TERM（20 秒）→ KILL。
+     * コマンド経路の無い種類には停止を頼めないので、待たずに TERM を送る。
      */
     suspend fun stop(platform: ServerPlatform) {
         try {
             if (process.isAlive) {
                 // 停止の要求が届かなくても（既に落ちている等）、プロセスは下で止める
                 runCatching { platform.requestStop(channel) }
-                if (process.awaitExit(STOP_WAIT) == null) process.stop(STOP_GRACE)
+                if (channel == null || process.awaitExit(STOP_WAIT) == null) process.stop(STOP_GRACE)
             }
         } finally {
             ProcessRegistry.unregister(process)

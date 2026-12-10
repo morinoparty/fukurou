@@ -59,7 +59,7 @@ internal object PaperDirectory {
     }
 
     /** server-files のディレクトリの中身をサーバーディレクトリへ重ねる。 */
-    private fun copyServerFiles(source: Path, serverDir: Path) {
+    fun copyServerFiles(source: Path, serverDir: Path) {
         if (!Files.isDirectory(source)) throw SetupException("server files directory $source does not exist")
         Files.walkFileTree(
             source,

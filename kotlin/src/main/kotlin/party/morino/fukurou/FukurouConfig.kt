@@ -106,6 +106,7 @@ public data class FukurouConfig(
             "fukurou.minecraftVersion",
             "fukurou.paperChannel",
             "fukurou.paperBuild",
+            "fukurou.velocityVersion",
             "fukurou.updateBaselines",
             "fukurou.selection.tests",
             "fukurou.selection.tags",

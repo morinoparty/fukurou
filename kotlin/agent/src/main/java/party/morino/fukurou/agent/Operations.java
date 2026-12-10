@@ -3,9 +3,13 @@ package party.morino.fukurou.agent;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -37,6 +41,12 @@ final class Operations {
 
     private final FukurouAgentPlugin plugin;
     private final MainThread main;
+
+    /**
+     * run のクラスローダー（classpath と plugins の組ごと）。object の状態が呼び出しをまたいで残るよう、サーバーが止まるまで使い回す。
+     * メインスレッドだけが触る。
+     */
+    private final Map<List<List<String>>, CodeLoader> codeLoaders = new HashMap<>();
 
     Operations(FukurouAgentPlugin plugin, MainThread main) {
         this.plugin = plugin;
@@ -81,6 +91,8 @@ final class Operations {
                 return tasks();
             case "execute":
                 return execute(request);
+            case "run":
+                return run(request);
             default:
                 throw AgentException.badRequest("unknown op: " + request.op());
         }
@@ -272,6 +284,38 @@ final class Operations {
         JsonObject json = new JsonObject();
         json.add("value", value);
         return json;
+    }
+
+    /**
+     * 直列化したブロックをメインスレッドで動かす。クラスの初期化が Bukkit に触れてもよいように、
+     * 復元から戻り値の直列化までをすべてメインスレッドでする。
+     */
+    private JsonElement run(Request request) throws AgentException {
+        byte[] block;
+        try {
+            block = Base64.getDecoder().decode(request.string("block"));
+        } catch (IllegalArgumentException e) {
+            throw AgentException.badRequest("\"block\" is not base64: " + e.getMessage());
+        }
+        List<String> classpath = request.strings("classpath");
+        List<String> plugins = request.stringsOrEmpty("plugins");
+        return main.call(() -> RunBlock.run(block, codeLoader(classpath, plugins)), request.timeoutMs(), RunBlock::failed);
+    }
+
+    /** classpath と plugins の組のクラスローダー。メインスレッドで呼ぶ。 */
+    private CodeLoader codeLoader(List<String> classpath, List<String> plugins) throws AgentException {
+        List<List<String>> key = List.of(classpath, plugins);
+        CodeLoader existing = codeLoaders.get(key);
+        if (existing != null) return existing;
+        List<ClassLoader> pluginLoaders = new ArrayList<>(plugins.size());
+        for (String name : plugins) {
+            Plugin loaded = Bukkit.getPluginManager().getPlugin(name);
+            if (loaded == null) throw AgentException.notFound("plugin is not loaded: " + name);
+            pluginLoaders.add(loaded.getClass().getClassLoader());
+        }
+        CodeLoader created = new CodeLoader(classpath, pluginLoaders, Bukkit.class.getClassLoader());
+        codeLoaders.put(key, created);
+        return created;
     }
 
     /** 戻り値を JSON にする。変換の失敗はタスクのせいではないので task_failed ではなく internal にする。 */
