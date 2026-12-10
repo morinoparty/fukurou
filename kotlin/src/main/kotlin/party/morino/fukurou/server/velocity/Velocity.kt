@@ -36,9 +36,13 @@ public data class Velocity(
     override fun createPlatform(services: PlatformServices): ServerPlatform = VelocityPlatform(this, services)
 
     public companion object {
-        /** Paper.fromProperties の Paper を後ろに置く。Velocity の版は fukurou.velocityVersion、チャンネルは Paper と同じ。 */
-        public fun fromProperties(config: FukurouConfig): Velocity {
-            val backend = Paper.fromProperties(config)
+        /**
+         * Paper.fromProperties の Paper を後ろに置く。Velocity の版は fukurou.velocityVersion、チャンネルは Paper と同じ。
+         *
+         * @param defaultVersion fukurou.minecraftVersion が無いときの Minecraft の版
+         */
+        public fun fromProperties(config: FukurouConfig, defaultVersion: String? = null): Velocity {
+            val backend = Paper.fromProperties(config, defaultVersion)
             val version = config.properties["fukurou.velocityVersion"]?.trim()?.takeIf { it.isNotEmpty() }
             return Velocity(backend, version, channel = backend.channel)
         }

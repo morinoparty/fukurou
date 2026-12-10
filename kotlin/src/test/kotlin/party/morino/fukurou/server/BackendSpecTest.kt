@@ -74,5 +74,7 @@ class BackendSpecTest {
             mapOf("FUKUROU_VELOCITY_VERSION" to "4.3.1"),
         )
         assertEquals(Velocity(Paper("26.3", PaperChannel.Beta), "4.3.1", channel = PaperChannel.Beta), Velocity.fromProperties(config))
+        val unset = FukurouConfig.fromSources(emptyMap(), emptyMap())
+        assertEquals(Velocity(Paper("1.21.11")), Velocity.fromProperties(unset, defaultVersion = "1.21.11"))
     }
 }

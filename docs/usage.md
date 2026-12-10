@@ -273,7 +273,7 @@ An empty value counts as unset. The resolved values are also written back into `
 | Property | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `fukurou.acceptEula` | `FUKUROU_ACCEPT_EULA` | `false` | Must be `true`: running means accepting the Minecraft EULA. Only `true` / `false` are accepted. |
-| `fukurou.minecraftVersion` | `FUKUROU_MINECRAFT_VERSION` | the `defaultVersion` of `Paper.fromProperties` | Exact Minecraft version. Without it and without a `defaultVersion`, the server fails to start. |
+| `fukurou.minecraftVersion` | `FUKUROU_MINECRAFT_VERSION` | the `defaultVersion` of `Paper.fromProperties` or `Velocity.fromProperties` | Exact Minecraft version. Without it and without a `defaultVersion`, the server fails to start. |
 | `fukurou.paperChannel` | `FUKUROU_PAPER_CHANNEL` | the `defaultChannel` of `Paper.fromProperties` (`Stable`) | Least stable Paper channel: `stable`, `beta` or `alpha`. |
 | `fukurou.paperBuild` | `FUKUROU_PAPER_BUILD` | newest accepted | Pin a Paper build number. |
 | `fukurou.velocityVersion` | `FUKUROU_VELOCITY_VERSION` | newest accepted | Velocity version for `Velocity.fromProperties`, for example `4.3.1`. |
