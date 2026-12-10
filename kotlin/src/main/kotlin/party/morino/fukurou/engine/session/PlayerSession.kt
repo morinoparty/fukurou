@@ -278,7 +278,11 @@ internal class PlayerSession(
         waitFor(timeout, { isOnlyOn(target) }) {
             AssertionError("$name did not reach ${target.shortLabel} within $timeout; $name is on ${currentServer.shortLabel}")
         }
+        awaitClientLoaded()
     }
+
+    /** 参加の行はクライアントの読み込み画面より先に出る。その間の入力は失われるので、画面が閉じるまで待つ。 */
+    private suspend fun awaitClientLoaded() = delay(CLIENT_LOAD)
 
     /** 条件が成り立つまで、サーバーとクライアントの生存を確かめながら待つ。 */
     private suspend fun waitFor(timeout: Duration, condition: () -> Boolean, failure: () -> Throwable) {
@@ -308,7 +312,10 @@ internal class PlayerSession(
     /** クライアントを起動し直し、入口のサーバーに参加する（rejoin）。 */
     override suspend fun rejoin() {
         check(away) { "$name has not left the server; call leave() first" }
-        StepRunner.step(server, name, "rejoin", server.entry.shortLabel) { _, _ -> server.relaunchDuringTest(this) }
+        StepRunner.step(server, name, "rejoin", server.entry.shortLabel) { _, _ ->
+            server.relaunchDuringTest(this)
+            awaitClientLoaded()
+        }
     }
 
     /**
@@ -937,6 +944,9 @@ internal class PlayerSession(
 
         /** 居場所を確かめる間隔。 */
         private val LOCATION_POLL: Duration = 250.milliseconds
+
+        /** 参加の行からクライアントの読み込み画面が閉じるまでの待ち。バニラのサーバーが読み込みを待つ上限（60 tick）と同じ。 */
+        private val CLIENT_LOAD: Duration = 3.seconds
 
         /** クライアントを止めてから、サーバーが退出をログに書くまでの待ちの上限。 */
         private val LEAVE_TIMEOUT: Duration = 60.seconds

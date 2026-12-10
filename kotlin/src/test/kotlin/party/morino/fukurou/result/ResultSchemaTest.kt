@@ -195,6 +195,29 @@ class ResultSchemaTest {
         assertEquals(TestStatus.SKIPPED, recorder.build().tests.single().status)
     }
 
+    @Test
+    @DisplayName("A proxy's result.json validates, and a malformed server id does not")
+    fun serverKinds() {
+        val layout = ArtifactLayout(out, "velocity-26.3-network")
+        val recorder = RunRecorder(
+            runId = layout.runId,
+            label = "network",
+            minecraft = MinecraftInfo("26.3", server = "velocity"),
+            fukurou = RunRecorder.loadFukurouInfo(),
+            suite = null,
+            selection = SelectionInfo(),
+            writer = ResultWriter(layout.resultFile),
+            env = emptyMap(),
+            clock = clock,
+        )
+        // 後ろのサーバーと同じく、テストが 0 件でもよい
+        recorder.runPlanned(emptyList())
+        val text = layout.resultFile.readText()
+        assertTrue(loadSchema().validate(ObjectMapper().readTree(text)).isEmpty())
+        val malformed = ObjectMapper().readTree(text.replace("\"velocity\"", "\"Velocity 4\""))
+        assertEquals(1, loadSchema().validate(malformed).size)
+    }
+
     @TestFactory
     @DisplayName("Every ui/fixtures result.json follows the result.v2 contract")
     fun fixturesFollowContract(): List<DynamicTest> {
