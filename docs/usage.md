@@ -570,6 +570,7 @@ The block is serialized, sent to the agent and run there. The consequences:
 - Values from outside are **copied**. Only `java.io.Serializable` values can be used: strings, numbers, `List`, `UUID`, a `data class X(...) : java.io.Serializable`. A change to a captured `var` stays on the server.
 - Properties and methods of the test class capture `this` and fail with `IllegalArgumentException` before anything is sent, and so does fukurou's `Player`. Copy the value into a local `val`, or move the code to a top-level function.
 - The result is copied back by the same rules; `Unit` and `null` also work. Return the values you need, not `Player`, `Entity`, `Location` or `World`.
+- The last expression is the result, so a block that ends with `world.spawn(…)` may try to return the entity and fail after spawning it, for example as the last line of `step(label) { }` or `eventually { }`. End such a block with `Unit` or a value you need.
 - Classes are looked up in the server first, then in the declared plugins, then on the test classpath. Your plugin's classes are therefore the ones the server runs, unless its jar relocated them.
 - An `object` or top-level `var` has a separate instance on the server, which keeps its state until the server stops.
 - The class that contains the block is initialized on the server too, so do not start anything heavy in its `companion object`.
