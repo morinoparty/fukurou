@@ -1,10 +1,10 @@
 # fukurou
 
-fukurou is an in-game test harness for Minecraft [Paper](https://papermc.io/) plugins. You write the tests in Kotlin with JUnit 6. For one Minecraft version, fukurou starts a real Paper server with your plugin and joins it with one or more real vanilla Minecraft clients. The tests then drive the clients (keyboard, mouse, chat), run console commands, read the server's state through an in-server agent, wait for Bukkit events, and run code of your own on the server's main thread. fukurou saves screenshots, logs and a machine-readable `result.json`, and a static viewer turns the results of every tested version into one page.
+fukurou is an in-game test harness for Minecraft [Paper](https://papermc.io/) plugins. You write the tests in Kotlin with JUnit 6. For one Minecraft version, fukurou starts a real Paper server with your plugin, or several behind a Velocity proxy, and joins it with one or more real vanilla Minecraft clients. The tests then drive the clients (keyboard, mouse, chat), run console commands, read the server's state, wait for Bukkit events, call the Bukkit API directly on the server's main thread, and send HTTP requests to the servers your plugin opens. fukurou saves screenshots, logs and a machine-readable `result.json`, and a static viewer turns the results of every tested version into one page.
 
 It runs on GitHub Actions (or any Linux x86_64 machine) without a GPU or a Microsoft account:
 
-- **Server:** Paper in offline mode on a flat world. Console commands go over RCON. A small agent plugin, `FukurouAgent`, is installed automatically and answers state queries, streams events and runs tasks over a loopback socket. Its Java version is picked automatically, and a matching JDK is downloaded if the test JVM is not the right one.
+- **Server:** Paper in offline mode on a flat world, optionally several of them behind a [Velocity](https://papermc.io/software/velocity) proxy. Console commands go over RCON. A small agent plugin, `FukurouAgent`, is installed automatically and answers state queries, streams events and runs tasks over a loopback socket. Its Java version is picked automatically, and a matching JDK is downloaded if the test JVM is not the right one.
 - **Clients:** vanilla clients installed with [PortableMC](https://github.com/theorzr/portablemc) (a pinned version, checked against its SHA-256). Each player gets its own Xvfb display, and input is sent with `xdotool`. Players join one at a time with Quick Play. Tests without players need no display at all.
 - **Versions:** a version spec such as `1.21.6-` is resolved against Mojang's version manifest and the Paper API, so each version can run as its own matrix job.
 
@@ -63,7 +63,7 @@ testing.suites.register<JvmTestSuite>("gameTest") {
 }
 ```
 
-The library is Java 21 bytecode, so the `gameTest` suite must compile for and run on Java 21 or newer, with Kotlin 2.2 or newer. Its API is `suspend`; JUnit 6 runs `suspend` test methods itself (fukurou brings in `kotlin-reflect` for that). Add the `kotlin("plugin.serialization")` compiler plugin if you pass `@Serializable` classes to `server.execute` (see [Running code on the server](#running-code-on-the-server)).
+The library is Java 21 bytecode, so the `gameTest` suite must compile for and run on Java 21 or newer, with Kotlin 2.2 or newer. Its API is `suspend`; JUnit 6 runs `suspend` test methods itself (fukurou brings in `kotlin-reflect` for that). Add the `kotlin("plugin.serialization")` compiler plugin if you pass `@Serializable` classes to `server.execute` (see [Companion plugins](#companion-plugins)).
 
 Add `src/gameTest/resources/junit-platform.properties`, so that test classes sharing a server run back to back, tests never run in parallel, and a test that hangs outside fukurou's own waits is still stopped:
 
@@ -218,7 +218,7 @@ The `versions` action and the `fukurou` action both run `actions/setup-java` (Ja
 
 ## Concepts
 
-- **One extension = one server = one `result.json`.** Each `GameServerExtension` subclass is an independent server. Every test class that registers it shares that server, which keeps running until the end of the JUnit run (or until the [memory budget](docs/usage.md#memory-budget) stops an idle one). A test class may register several extensions to drive several servers at once; each records the test in its own `result.json`. The run id is `<type>-<version>-<label>`, where `label` defaults to the class name in kebab case (`StampArena` → `stamp-arena`).
+- **One extension = one server = one `result.json`.** Each `GameServerExtension` subclass is an independent server, or an independent [network](#several-servers-behind-a-proxy) whose proxy holds the results and whose backends add a run without tests for their logs. Every test class that registers it shares that server, which keeps running until the end of the JUnit run (or until the [memory budget](docs/usage.md#memory-budget) stops an idle one). A test class may register several extensions to drive several servers at once; each records the test in its own `result.json`. The run id is `<type>-<version>-<label>`, where `label` defaults to the class name in kebab case (`StampArena` → `stamp-arena`).
 - **A test is one JUnit test method.** Its id is the method name with unsafe characters replaced by `-` (`` `stamp thinking face` `` → `stamp-thinking-face`), or `@GameTestId("...")`. Its name is `@DisplayName` or the method name, and its tags are the JUnit `@Tag`s.
 - **Isolation** controls what happens between tests. `Isolation.Reset()` (the default) keeps the server and has fukurou reset the arena (an air-filled box around the origin, with non-player entities removed), the world time and weather, and each player's inventory, effects, health, XP, title, game mode, position, spawn point and op status, then waits `settle` for the clients to catch up. `Isolation.FreshServer` restarts the server for every test; `@FreshServer` does that for one test. `Isolation.None` does nothing. Your plugin's own state is never reset for you.
 - **Log windows.** `awaitLog`, `assertNoLog`, `awaitChat` and `assertNoChat` only see the lines written since the current test's reset, so a startup error or an earlier test's chat cannot make an unrelated test fail. Use `mark()` and `after =` to narrow a wait to what happens after a given point.
@@ -263,7 +263,31 @@ val spawn = server.events.expect(BukkitEvents.PLAYER_COMMAND_PREPROCESS, predica
 
 ### Running code on the server
 
-When state queries are not enough, put test hooks in a small **companion plugin**. It registers named tasks with `party.morino.fukurou.agent.api.FukurouTasks`; a test calls them with `server.execute`. A task runs on the server's main thread, and its return value comes back as JSON.
+`server.run { }` runs the block on the server's main thread. It can call the Bukkit API and the classes of the plugin under test:
+
+```kotlin
+val name = alice.name                                  // copy what the block needs into a local val
+val horse: UUID = server.run {
+    val player = Bukkit.getPlayerExact(name)!!
+    player.world.spawn(player.location, Horse::class.java) { it.isTamed = true }.uniqueId
+}
+alice.useItem()                                        // the real client leashes it
+eventually {                                           // an assertion that fails on the server is retried like any other
+    server.run { assertTrue((Bukkit.getEntity(horse) as Horse).isLeashed) }
+}
+```
+
+The test needs the API at run time, so add `implementation("io.papermc.paper:paper-api:…")` (from `https://repo.papermc.io/repository/maven-public/`) and your plugin's classes to the `gameTest` suite. Limits:
+
+- The block and its result are **copied** between the two JVMs. Use strings, numbers, `UUID`, lists and other `java.io.Serializable` values. `this` of the test class, fukurou's `Player` and Bukkit's `Entity`, `Location` or `World` cannot cross.
+- The block is not `suspend`, and changes it makes to outside variables stay on the server. Wait outside it with `eventually`.
+- The server's Java must be able to read your test classes. Up to Minecraft 1.20.4, set `fukurou.serverJava=current`.
+
+See [Inline server code](docs/usage.md#inline-server-code) for the full rules.
+
+#### Companion plugins
+
+For code that has to live in a plugin, such as a task that returns a `CompletionStage`, use a small **companion plugin**. It registers named tasks with `party.morino.fukurou.agent.api.FukurouTasks`; a test calls them with `server.execute`. A task runs on the server's main thread, and its return value comes back as JSON.
 
 ```java
 // companion plugin: src/main/java/com/example/stamp/test/StampTestHooks.java
@@ -371,16 +395,71 @@ These are top-level functions in `party.morino.fukurou`. `repeat` shares its nam
 ### Several servers behind a proxy
 
 ```kotlin
-override fun type(config: FukurouConfig): ServerType = Velocity.fromProperties(config)
+class MyNetwork : GameServerExtension() {
+    val alice by player("Alice")
 
-override fun ServerSpec.configure() {
-    listOf("lobby", "game").forEach { name ->
-        backend(name) { plugins { underTest(PluginSource.systemProperty("myplugin")) } }
+    override fun type(config: FukurouConfig): ServerType = Velocity.fromProperties(config)
+
+    override fun ServerSpec.configure() {
+        listOf("lobby", "game").forEach { name ->          // players join the first one
+            backend(name) {
+                serverHeap = "1G"
+                plugins { underTest(PluginSource.systemProperty("myplugin")) }
+            }
+        }
     }
 }
 ```
 
-One real client moves between the servers with `alice.switchTo("game")`, or is moved by your plugin (`alice.awaitServer("game")`). See [Networks](docs/usage.md#networks).
+One real client joins the first server and moves between them:
+
+```kotlin
+@Test
+suspend fun `joins the game`(network: MyNetwork) {
+    val alice = network.alice
+    val name = alice.name
+    alice.switchTo("game")                             // types /server game and waits until she is there
+    network.server.backend("game").run { assertNotNull(Bukkit.getPlayerExact(name)) }
+    network.server.backend("lobby").command("myplugin recall")
+    alice.awaitServer("lobby")                         // moved by the plugin
+}
+```
+
+Limits:
+
+- Every backend runs the same Paper version. The proxy has no console and takes no plugins; call `command`, `run`, `events` and the like on a backend.
+- Minecraft versions that Velocity does not support yet cannot join, which can include the newest alpha.
+- What a player has on the servers other than the first (inventory, position) stays there between tests. External state such as a shared database is never reset either.
+- A proxy, two servers with a 1 GB heap and one client are estimated at 7.2 GB of memory, which fits a standard `ubuntu-24.04` runner of a public repository.
+
+See [Networks](docs/usage.md#networks).
+
+### HTTP servers opened by plugins
+
+`port` picks a free port, `file` writes it into the plugin's configuration before the server starts, and `server.http` sends requests to it. No client is needed:
+
+```kotlin
+override fun ServerSpec.configure() {
+    val api = port("api")
+    file("plugins/MyPlugin/config.yml", "http-port: $api\n")
+    plugins { underTest(PluginSource.systemProperty("myplugin")) }
+}
+
+@Test
+suspend fun health(server: GameServer) {
+    val api = server.http("api")
+    eventually { assertEquals(200, api.get("/health").status) }  // a refused connection is retried too
+    val reply = api.post("/players", """{"name":"Alice"}""", headers = mapOf("Authorization" to "Bearer test"))
+    assertEquals("Alice", reply.json().jsonObject["name"]!!.jsonPrimitive.content)
+}
+```
+
+Limits:
+
+- Requests only go to `127.0.0.1` on ports declared with `port`. Redirects are not followed.
+- The URL, the status and the first 4096 characters of both bodies are recorded in `result.json`, which is often published. Headers are never recorded, so put credentials there.
+
+See [HTTP and files](docs/usage.md#http-and-files).
 
 ### Screenshots and image comparison
 
@@ -425,7 +504,9 @@ v3 replaces scenario files with Kotlin. Bump every action to `@v3`, write a `gam
 
 Inputs of the `fukurou` action that are gone: `suite`, `scenarios`, `scenario`, `scenario-file`, `tests`, `tags`, `isolation`, `fail-fast`, `plugins-dir`, `plugins`, `dependencies`, `server-properties`, `server-files` and `server-build` (now `paper-build`). Declare plugins in code with `ServerSpec.plugins { underTest(…); dependency(PluginSource.githubRelease(…) / url(…) / file(…)) }`, server properties with `Paper(...).withProperties(...)`, files with `serverFiles(dir)`, and filter tests with Gradle (`gradle-args: --tests *Stamp*`; quoting is not supported, and globs are passed to Gradle as is). `java-version` now selects the JDK that runs Gradle (default `21`); `java-version: auto` is rejected because the server's Java is chosen by fukurou. New inputs: `working-directory`, `gradle-task`, `gradle-args`. `failed-tests` is now `<run label or id>/<test id>`.
 
-`result.json` keeps `schemaVersion: 2`, so the viewer and anything reading results keep working; `fukurou.runner` is always `"kotlin"`. The `fukurou` command line (`fukurou run`, `validate`, `list`, `schema`, `java`) is gone; `fukurou versions` lives on behind the `versions` action.
+If you already used the Kotlin library of v2.2: the server's Java is now picked automatically (`fukurou.serverJava=current` restores the old behavior), `import party.morino.fukurou.*` now also imports fukurou's [`repeat`](#waiting-and-structure), and Java code can no longer call `new Paper("1.21.11", …)` (Kotlin calls look the same).
+
+`result.json` keeps `schemaVersion: 2`, so the viewer and anything reading results keep working; `fukurou.runner` is always `"kotlin"`. Two things are new for other readers: `minecraft.server` can be `"velocity"` as well as `"paper"`, and an `http` step has an `http` object. The `fukurou` command line (`fukurou run`, `validate`, `list`, `schema`, `java`) is gone; `fukurou versions` lives on behind the `versions` action.
 
 ## Requirements
 
