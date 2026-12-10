@@ -63,7 +63,7 @@ testing.suites.register<JvmTestSuite>("gameTest") {
 }
 ```
 
-The library is Java 21 bytecode, so the `gameTest` suite must compile for and run on Java 21 or newer, with Kotlin 2.2 or newer. Its API is `suspend`; JUnit 6 runs `suspend` test methods itself (fukurou brings in `kotlin-reflect` for that). Add the `kotlin("plugin.serialization")` compiler plugin if you pass `@Serializable` classes to `server.execute` (see [Companion plugins](#companion-plugins)).
+The library is Java 21 bytecode, so the `gameTest` suite must compile for and run on Java 21 or newer, with Kotlin 2.4 or newer. Its API is `suspend`; JUnit 6 runs `suspend` test methods itself (fukurou brings in `kotlin-reflect` for that). Add the `kotlin("plugin.serialization")` compiler plugin if you pass `@Serializable` classes to `server.execute` (see [Companion plugins](#companion-plugins)).
 
 Add `src/gameTest/resources/junit-platform.properties`, so that test classes sharing a server run back to back, tests never run in parallel, and a test that hangs outside fukurou's own waits is still stopped:
 
@@ -282,6 +282,7 @@ The test needs the API at run time, so add `implementation("io.papermc.paper:pap
 - The block and its result are **copied** between the two JVMs. Use strings, numbers, `UUID`, lists and other `java.io.Serializable` values. `this` of the test class, fukurou's `Player` and Bukkit's `Entity`, `Location` or `World` cannot cross.
 - The block is not `suspend`, and changes it makes to outside variables stay on the server. Wait outside it with `eventually`.
 - The server's Java must be able to read your test classes. Up to Minecraft 1.20.4, set `fukurou.serverJava=current`.
+- Paper rewrites old API calls in plugins, but not in blocks. Compile the suite against the `paper-api` of the Minecraft version you test, or keep code that uses changed API (`Attribute`, `Biome`, …) in your plugin or a companion plugin.
 
 See [Inline server code](docs/usage.md#inline-server-code) for the full rules.
 
@@ -511,7 +512,7 @@ If you already used the Kotlin library of v2.2: the server's Java is now picked 
 ## Requirements
 
 - **Linux x86_64.** The clients need Xvfb, `xdotool` and `xmodmap` and the Linux build of PortableMC. On GitHub Actions, `ubuntu-24.04` works; the actions install the system packages with `apt-get`. Tests without players need none of these.
-- **Java 21 and Kotlin 2.2 or newer** for the test code, and **JUnit 6**.
+- **Java 21 or newer and Kotlin 2.4 or newer** for the test code, and **JUnit 6**.
 - **Minecraft 1.20 or later.** Clients join with Quick Play and the flat world assumes the 1.18+ world height. By default only releases with a `STABLE` Paper build are picked and the run uses the newest `STABLE` build. Set `paper-channel: beta` or `alpha` on both the `versions` action and the run action to accept less stable builds (see [Paper channels](docs/usage.md#paper-channels)).
 - **The Minecraft EULA.** fukurou downloads and runs the Minecraft server and client, so you must accept the [Minecraft EULA](https://aka.ms/MinecraftEULA) with `accept-eula: "true"` (or `fukurou.acceptEula=true`). Without it, nothing is started.
 - **Offline mode.** The server runs with `online-mode=false`, so no Microsoft account is needed. Your plugin has to work with offline-mode UUIDs.

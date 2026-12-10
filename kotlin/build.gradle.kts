@@ -23,7 +23,7 @@ kotlin {
         jvmTarget.set(JvmTarget.JVM_21)
         // JDK 22 以降の API（FFM など）を使えないようにする
         freeCompilerArgs.add("-Xjdk-release=21")
-        // 利用側の Kotlin が 2.2 以上ならメタデータを読めるようにする
+        // fukurou 自身のメタデータは 2.2 向け。依存（kotlin-stdlib と kotlinx.serialization）を読むには、利用側の Kotlin は 2.4 以上が要る
         languageVersion.set(KotlinVersion.KOTLIN_2_2)
         apiVersion.set(KotlinVersion.KOTLIN_2_2)
         // ライブラリ自身は SPI を使うので、オプトインを求めない

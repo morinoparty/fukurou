@@ -411,7 +411,8 @@ class TravelTest {
 - `alice.leave()` closes the client and waits until the server saw her leave; until `alice.rejoin()` starts it again, input and `state()` throw `IllegalStateException`. She rejoins on the first backend. Both also work on a single Paper server.
 - Before each test every player returns to the first backend and all servers are reset. Commands cannot change players who are not on a server, so **what a player has on the other servers (inventory, position) stays there between tests**. Clear it after `switchTo`, or use `@FreshServer`.
 - The proxy and every backend have their own run directory (`velocity-26.3-lobby-network`, `paper-26.3-lobby-network-lobby`, …) with their own logs. The tests, screenshots and client logs are in the proxy's; steps on a backend have its label in front (`game: myplugin start`), and the backends' `result.json` files have no tests.
-- If one server dies, the whole network is stopped and the remaining tests are skipped.
+- A test may end while a plugin's transfer is still running. The next test finds the player missing, relaunches the client and resets again, which takes much longer than ending the test with `awaitServer`.
+- If one server dies, the whole network is stopped and the remaining tests are skipped. The failure is recorded on the proxy and on the server that died.
 
 ### Isolation
 
@@ -576,13 +577,15 @@ The block is serialized, sent to the agent and run there. The consequences:
 - Classes are looked up in the server first, then in the declared plugins, then on the test classpath. Your plugin's classes are therefore the ones the server runs, unless its jar relocated them.
 - An `object` or top-level `var` has a separate instance on the server, which keeps its state until the server stops.
 - The class that contains the block is initialized on the server too, so do not start anything heavy in its `companion object`.
+- Blocks do not get the compatibility rewriting that Paper applies to plugins. A suite compiled against an older `paper-api` than the server can fail with `NoSuchFieldError` or `IncompatibleClassChangeError` where the same code in a plugin works (for example `Attribute.GENERIC_MAX_HEALTH` or `Biome` compiled for 1.20.4 and run on 26.3). When one suite runs on many versions, keep code that uses changed API in your plugin or a companion plugin and call it from the block.
+- Kotlin's `assert()` works in blocks: fukurou starts the server with `-ea:kotlin...`. This also enables the `assert()` calls of Kotlin plugins that did not relocate `kotlin`.
 - The server's Java must be able to read the test classes. Where fukurou picks an older one (Java 17 up to Minecraft 1.20.4), set `fukurou.serverJava=current`.
 
 | On the server | In the test |
 | --- | --- |
 | The block throws an `AssertionError` | `ServerAssertionError` (an `AssertionError`, so `eventually` retries it) |
 | The block throws anything else, or the result cannot be serialized | `ServerTaskException` with `task = "run"` |
-| The block does not finish within `timeout` | `HarnessTimeoutException` |
+| The block does not finish within `timeout` | `HarnessTimeoutException`. A block that has not started is dropped; one that is already running is not stopped, so its changes still take effect, and the message says which |
 
 The first two have `remoteType` and `remoteStackTrace`; the server's stack trace is also the message of `cause`, with the line numbers of your test.
 
