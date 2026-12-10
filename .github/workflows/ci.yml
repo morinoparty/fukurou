@@ -34,7 +34,7 @@ jobs:
         with:
           package_json_file: ui/viewer/package.json
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
@@ -67,7 +67,10 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - uses: gradle/actions/setup-gradle@8379f6a1328ee0e06e2bb424dadb7b159856a326 # v4.4.0
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # v6 の既定（enhanced）は独自ライセンスのキャッシュなので、オープンソースの実装を使う
+          cache-provider: basic
 
       - name: Build and test the Kotlin library
         # Gradle の wrapper は kotlin/ にある。単体テスト（エージェントのサブプロジェクトと、
@@ -96,10 +99,13 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - uses: gradle/actions/setup-gradle@8379f6a1328ee0e06e2bb424dadb7b159856a326 # v4.4.0
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # v6 の既定（enhanced）は独自ライセンスのキャッシュなので、オープンソースの実装を使う
+          cache-provider: basic
 
       # Paper の jar とサーバー用の JDK はキャッシュに置く
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/fukurou-work/cache
           key: fukurou-v3-agent-${{ runner.os }}-${{ env.MINECRAFT_VERSION }}
@@ -275,7 +281,7 @@ jobs:
       # S3 互換ストレージ（R2）の鍵は Bitwarden から取る（MineStamp と同じ secret）
       - name: Get S3 credentials from Bitwarden
         if: env.HAS_S3 == 'true'
-        uses: bitwarden/sm-action@v2
+        uses: bitwarden/sm-action@v3
         with:
           access_token: ${{ secrets.NIKOMARU_BITWARDEN_SECRET_MANAGER_ACCESS_TOKEN }}
           secrets: |

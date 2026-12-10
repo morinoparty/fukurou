@@ -42,10 +42,10 @@ runs:
 
     # キャッシュのキーはルートのアクション（action.yml）と同じにし、どちらから使っても同じキャッシュを共有する
     - name: Restore the fukurou tool and asset cache
-      uses: actions/cache@v5
+      uses: actions/cache@v6
       with:
         path: |
           ${{ steps.prep.outputs.work-dir }}/tools
           ${{ steps.prep.outputs.work-dir }}/cache
-        key: fukurou-v3-portablemc-5.0.4-${{ runner.os }}-${{ inputs.minecraft-version }}
-        restore-keys: fukurou-v3-portablemc-5.0.4-${{ runner.os }}-
+        key: fukurou-v3-portablemc-5.0.6-${{ runner.os }}-${{ inputs.minecraft-version }}
+        restore-keys: fukurou-v3-portablemc-5.0.6-${{ runner.os }}-
