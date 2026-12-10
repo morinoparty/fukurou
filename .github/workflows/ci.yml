@@ -281,7 +281,7 @@ jobs:
       # S3 互換ストレージ（R2）の鍵は Bitwarden から取る（MineStamp と同じ secret）
       - name: Get S3 credentials from Bitwarden
         if: env.HAS_S3 == 'true'
-        uses: bitwarden/sm-action@v3
+        uses: bitwarden/sm-action@1238aae8fc64b212641190a9227c8a734ab1a793 # v3.0.1
         with:
           access_token: ${{ secrets.NIKOMARU_BITWARDEN_SECRET_MANAGER_ACCESS_TOKEN }}
           secrets: |
