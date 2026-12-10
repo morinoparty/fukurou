@@ -36,7 +36,7 @@ The JSON Schema is [`schema/result.v2.json`](../schema/result.v2.json). It is ma
   "id": "paper-1.21.11-stamp-arena",
   "label": "stamp-arena",
   "status": "failed",
-  "fukurou": { "version": "3.0.0", "portablemc": "5.0.4", "runner": "kotlin" },
+  "fukurou": { "version": "3.0.0", "portablemc": "5.0.6", "runner": "kotlin" },
   "minecraft": { "version": "1.21.11", "server": "paper", "build": 130, "channel": "STABLE" },
   "java": { "server": 21 },
   "plugins": [

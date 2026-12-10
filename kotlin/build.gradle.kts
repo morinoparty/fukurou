@@ -73,7 +73,7 @@ tasks.test {
 val generateVersion = tasks.register<WriteProperties>("generateVersion") {
     destinationFile.set(layout.buildDirectory.file("generated/version/META-INF/fukurou/version.properties"))
     property("version", project.version.toString())
-    property("portablemc", "5.0.4")
+    property("portablemc", "5.0.6")
 }
 // 生成した version.properties をリソースに含める（META-INF/fukurou/ の 3 階層上がリソースのルート）
 sourceSets.main { resources.srcDir(generateVersion.map { it.destinationFile.get().asFile.parentFile.parentFile.parentFile }) }

@@ -1,10 +1,8 @@
 package party.morino.fukurou.result
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
-import com.networknt.schema.JsonSchema
-import com.networknt.schema.JsonSchemaFactory
-import com.networknt.schema.SpecVersion
+import com.networknt.schema.Schema
+import com.networknt.schema.SchemaRegistry
+import com.networknt.schema.SpecificationVersion
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -40,6 +38,8 @@ import party.morino.fukurou.result.output.ArtifactLayout
 import party.morino.fukurou.result.output.ResultIds
 import party.morino.fukurou.result.output.StatusMapper
 import party.morino.fukurou.spi.model.PlatformInfo
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -157,7 +157,7 @@ class ResultSchemaTest {
         val errors = schema.validate(ObjectMapper().readTree(text))
         assertTrue(errors.isEmpty(), "schema violations: $errors")
         // 検証が本当に効いていることの確認（契約に無い status は違反になる）
-        val broken = ObjectMapper().readTree(text).also { (it as com.fasterxml.jackson.databind.node.ObjectNode).put("status", "bogus") }
+        val broken = ObjectMapper().readTree(text).also { (it as ObjectNode).put("status", "bogus") }
         assertTrue(schema.validate(broken).isNotEmpty())
 
         // 形の確認: parallel のステップはレーン 0 が先、スクリーンショットは付け直した添字を指す
@@ -208,7 +208,7 @@ class ResultSchemaTest {
     }
 
     /** 1 つの fixture を検証する。スキーマに加え、スキーマでは書けない tests との整合とファイルの存在を確かめる。 */
-    private fun checkFixture(schema: JsonSchema, path: Path) {
+    private fun checkFixture(schema: Schema, path: Path) {
         val root = ObjectMapper().readTree(path.readText())
         val errors = schema.validate(root)
         assertTrue(errors.isEmpty(), "schema violations: $errors")
@@ -216,39 +216,39 @@ class ResultSchemaTest {
         val tests = root["tests"].toList()
 
         // summary と status は tests と矛盾しない
-        val counts = tests.groupingBy { it["status"].asText() }.eachCount()
+        val counts = tests.groupingBy { it["status"].asString() }.eachCount()
         val expectedSummary = mapOf("total" to tests.size) +
             listOf("passed", "failed", "error", "skipped").associateWith { counts[it] ?: 0 }
         assertEquals(expectedSummary, root["summary"].properties().associate { (k, v) -> k to v.asInt() })
         val expectedStatus = when {
             !root["failure"].isNull -> "error"
-            tests.any { it["status"].asText() in setOf("failed", "error") } -> "failed"
+            tests.any { it["status"].asString() in setOf("failed", "error") } -> "failed"
             else -> "passed"
         }
-        assertEquals(expectedStatus, root["status"].asText())
+        assertEquals(expectedStatus, root["status"].asString())
 
         // 回収したログはすべて artifact の中にある
-        val sessions = root["sessions"].map { it["index"].asInt() }.toSet()
-        val logPaths = (root["sessions"].flatMap { it["logs"] } + root["logs"]).map { it["path"].asText() }.toSet()
+        val sessions = root["sessions"].toList().map { it["index"].asInt() }.toSet()
+        val logPaths = (root["sessions"].flatMap { it["logs"] } + root["logs"]).map { it["path"].asString() }.toSet()
         for (logPath in logPaths) assertTrue(artifact.resolve(logPath).isRegularFile(), logPath)
 
         for (test in tests) {
-            val id = test["id"].asText()
-            val skipped = test["status"].asText() == "skipped"
+            val id = test["id"].asString()
+            val skipped = test["status"].asString() == "skipped"
             // 走ったテストだけがセッションを持ち、スキップしたテストには理由がある
             assertEquals(skipped, test["session"].isNull, id)
             if (!skipped) assertTrue(test["session"].asInt() in sessions, id)
-            if (skipped) assertTrue(test["skipReason"].isTextual && test["skipReason"].asText().isNotEmpty(), id)
+            if (skipped) assertTrue(test["skipReason"].isString && test["skipReason"].asString().isNotEmpty(), id)
             test["steps"].forEachIndexed { index, step ->
                 assertEquals(index, step["index"].asInt(), id)
                 // fixture の名前は phase が fixture の手順にだけ付く（スキーマでは書けない規則）
                 val fixture = step["fixture"]
-                assertEquals(step["phase"].asText() == "fixture", fixture != null && !fixture.isNull, "$id step $index")
+                assertEquals(step["phase"].asString() == "fixture", fixture != null && !fixture.isNull, "$id step $index")
             }
             for (shot in test["screenshots"]) {
                 // スクリーンショットは tests/<id>/screenshots/<player>/<name>.png に置く
-                val shotPath = shot["path"].asText()
-                assertEquals("tests/$id/screenshots/${shot["player"].asText()}/${shot["name"].asText()}.png", shotPath)
+                val shotPath = shot["path"].asString()
+                assertEquals("tests/$id/screenshots/${shot["player"].asString()}/${shot["name"].asString()}.png", shotPath)
                 assertTrue(artifact.resolve(shotPath).isRegularFile(), shotPath)
             }
             val ranges = test["logRanges"]
@@ -293,7 +293,7 @@ class ResultSchemaTest {
     /** 契約のスキーマのディレクトリ。build.gradle.kts が fukurou.schemaDir で渡す。 */
     private fun schemaDir(): Path = Path.of(System.getProperty("fukurou.schemaDir") ?: "../schema")
 
-    private fun loadSchema(): JsonSchema =
-        JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012)
+    private fun loadSchema(): Schema =
+        SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
             .getSchema(schemaDir().resolve("result.v2.json").readText())
 }

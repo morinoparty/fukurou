@@ -369,7 +369,7 @@ internal class RunRecorder(
             RunRecorder::class.java.getResourceAsStream("/META-INF/fukurou/version.properties")?.use(properties::load)
             return FukurouInfo(
                 version = properties.getProperty("version", "dev"),
-                portablemc = properties.getProperty("portablemc", "5.0.4"),
+                portablemc = properties.getProperty("portablemc", "5.0.6"),
                 runner = "kotlin",
             )
         }
