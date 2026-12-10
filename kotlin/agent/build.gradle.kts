@@ -28,7 +28,8 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 tasks.processResources {
-    val version = project.version.toString()
+    // リリースのタグは v3.0.0 の形。Paper は版の前に v を付けて表示するので、ここでは外す
+    val version = project.version.toString().removePrefix("v")
     inputs.property("version", version)
     filesMatching("plugin.yml") { expand("version" to version) }
 }
