@@ -30,12 +30,14 @@ internal object AgentProtocol {
  * @property remoteMessage error.message
  * @property exception サーバーで投げられた例外のクラス名
  * @property stackTrace サーバーでのスタックトレース
+ * @property assertion 投げられたものが AssertionError か
  */
 internal class AgentErrorException(
     val type: String,
     val remoteMessage: String,
     val exception: String?,
     val stackTrace: String?,
+    val assertion: Boolean,
 ) : RuntimeException("$type: $remoteMessage") {
     companion object {
         /** error のオブジェクトから作る。 */
@@ -47,6 +49,7 @@ internal class AgentErrorException(
                 remoteMessage = text("message") ?: "the agent returned an error without a message",
                 exception = text("exception"),
                 stackTrace = text("stackTrace"),
+                assertion = text("assertion") == "true",
             )
         }
     }

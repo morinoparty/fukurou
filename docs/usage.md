@@ -365,7 +365,7 @@ override fun type(config: FukurouConfig): ServerType =
         .copy(agent = false)                                                     // no in-server agent
 ```
 
-fukurou's `server.properties` defaults are a flat world (ground at y = -61), peaceful difficulty without monsters, offline mode, no whitelist and a view distance of 4; the ports, RCON and `max-players` are managed by fukurou and cannot be overridden. With `agent = true` (the default) fukurou copies the `FukurouAgent` plugin into `plugins/` and connects to it after the server has started. Without it, state queries, events and `execute` throw `UnsupportedCapabilityException`.
+fukurou's `server.properties` defaults are a flat world (ground at y = -61), peaceful difficulty without monsters, offline mode, no whitelist and a view distance of 4; the ports, RCON and `max-players` are managed by fukurou and cannot be overridden. With `agent = true` (the default) fukurou copies the `FukurouAgent` plugin into `plugins/` and connects to it after the server has started. Without it, state queries, events, `execute` and `run` throw `UnsupportedCapabilityException`.
 
 ### Networks
 
@@ -450,6 +450,7 @@ All servers and clients of the JVM share a memory budget, `fukurou.memoryBudgetM
 | `block(at, world)`, `entities(query)`, `worldState(world)`, `currentTick()`, `awaitTicks(ticks)` | [Server state](#server-state) through the agent. |
 | `events` | [Events](#events). |
 | `execute(task, args, timeout)` | [Run a companion task](#running-tasks-on-the-server). |
+| `run(timeout) { }` | [Run code on the server's main thread](#inline-server-code). |
 | `fixture(name) { }` | Record the steps inside as phase `fixture` with that fixture name (`^[A-Za-z0-9][A-Za-z0-9_.-]*$`). |
 | `capability<C>()` (or `capability(C::class)`) / `require<C>()` | Low-level capabilities of the server type: `null` / `UnsupportedCapabilityException` when the type does not provide `C`. |
 | Adventure `Audience` | `sendMessage`, `showTitle`, `playSound`, boss bars… are sent to every joined player (as console commands). |
@@ -524,7 +525,7 @@ Item stacks are `ItemSnapshot(type, amount, name, lore, customModelData, enchant
 
 A `ServerEvent` has `type` (the class name of the event that fired, which may be a subclass of the subscribed type), `simpleName`, `tick`, `cancelled` (`null` when not cancellable) and `fields`: every public no-argument `getX()` / `isX()` of the event as JSON, named without the prefix (`getPlayer()` → `player`, `isCancelled()` → `cancelled`). Read them with `event["field"]`, `string`, `long`, `double`, `boolean`, or `event.player`. Values are converted as follows: players become their name; other entities, locations, blocks and items become the snapshot JSON above; worlds and other `Keyed` values their key; enums their name; components their JSON; `NaN` and infinities strings; collections, arrays and maps at most 64 elements and 4 levels deep; anything else `toString()`. A wait that runs out throws `EventAssertionError` (an `AssertionError`).
 
-If the connection to the agent drops while the server is alive, fukurou reconnects once (and logs that events in between may be missing). A request that may already have run (`execute`) is not resent; it fails with `AgentRequestException("connection_lost")`. If the server process is gone, the result is `ServerUnavailableException`.
+If the connection to the agent drops while the server is alive, fukurou reconnects once (and logs that events in between may be missing). A request that may already have run (`execute`, `run`) is not resent; it fails with `AgentRequestException("connection_lost")`. If the server process is gone, the result is `ServerUnavailableException`.
 
 ### Running tasks on the server
 
@@ -548,6 +549,42 @@ The companion plugin must `depend: [FukurouAgent]` and must not shade the API cl
 
 Failures: an exception thrown by the task is `ServerTaskException` (`task`, `remoteType`, `remoteStackTrace`; an `AssertionError` thrown on the server shows up as `remoteType = "java.lang.AssertionError"`), an unknown task is `AgentRequestException("not_found")`, a task that does not finish within `timeout` is `HarnessTimeoutException`, and a return value that cannot be converted is a `FukurouException` (agent error `internal`).
 
+### Inline server code
+
+`server.run { … }` runs the block on the server's main thread, so a test can call the Bukkit API and the classes of the plugin under test directly:
+
+```kotlin
+val name = alice.name                                  // copy what the block needs into a local val
+val health = server.run { Bukkit.getPlayerExact(name)!!.health }
+
+eventually {
+    server.run { assertEquals(1, Bukkit.getWorlds().first().getEntitiesByClass(Horse::class.java).size) }
+}
+```
+
+`run(timeout = 30.seconds) { … }` needs the Bukkit API and your plugin's classes on the test's **runtime** classpath, so add them with `testImplementation` (or the suite's `implementation`): `compileOnly` is not enough. No companion plugin is needed.
+
+The block is serialized, sent to the agent and run there. The consequences:
+
+- The block is not `suspend`, and a returned `CompletionStage` is not awaited. Wait with `eventually` outside it.
+- Values from outside are **copied**. Only `java.io.Serializable` values can be used: strings, numbers, `List`, `UUID`, a `data class X(...) : java.io.Serializable`. A change to a captured `var` stays on the server.
+- Properties and methods of the test class capture `this` and fail with `IllegalArgumentException` before anything is sent, and so does fukurou's `Player`. Copy the value into a local `val`, or move the code to a top-level function.
+- The result is copied back by the same rules; `Unit` and `null` also work. Return the values you need, not `Player`, `Entity`, `Location` or `World`.
+- Classes are looked up in the server first, then in the declared plugins, then on the test classpath. Your plugin's classes are therefore the ones the server runs, unless its jar relocated them.
+- An `object` or top-level `var` has a separate instance on the server, which keeps its state until the server stops.
+- The class that contains the block is initialized on the server too, so do not start anything heavy in its `companion object`.
+- The server's Java must be able to read the test classes. Where fukurou picks an older one (Java 17 up to Minecraft 1.20.4), set `fukurou.serverJava=current`.
+
+| On the server | In the test |
+| --- | --- |
+| The block throws an `AssertionError` | `ServerAssertionError` (an `AssertionError`, so `eventually` retries it) |
+| The block throws anything else, or the result cannot be serialized | `ServerTaskException` with `task = "run"` |
+| The block does not finish within `timeout` | `HarnessTimeoutException` |
+
+The first two have `remoteType` and `remoteStackTrace`; the server's stack trace is also the message of `cause`, with the line numbers of your test.
+
+Inside a block whose receiver is a `GameServer` (`test { }`, `fixture { }`, `setUp`, an extension function), an unqualified `run { }` is this function too. Write `kotlin.run { }` for Kotlin's scope function there.
+
 ### Flow
 
 | Function | Description |
@@ -555,7 +592,7 @@ Failures: an exception thrown by the task is `ServerTaskException` (`task`, `rem
 | `pause(duration)` | A recorded wait, cut short by the test's deadline. |
 | `step(label) { … }` | Record the block as one step named `label`; the steps inside are recorded too. |
 | `repeat(times) { index -> … }` | Run the block `times` (0..1000; 0 does nothing) times; `index` is 0-based. The steps inside carry `repeat: [{block, iteration, of}]` (iteration 1-based). Cannot be nested; works inside `parallel` lanes and around `parallel`. See [the note on `repeat` and imports](#repeat-and-imports). |
-| `eventually(timeout = 10.seconds, interval = 500.milliseconds) { … }` | Retry the block while it throws `AssertionError` (including `LogAssertionError`, `CommandFailedError`, `EventAssertionError`); after `timeout`, rethrow the last one. Other exceptions (`ServerTaskException`, `AgentRequestException`, fukurou's own) are not retried. |
+| `eventually(timeout = 10.seconds, interval = 500.milliseconds) { … }` | Retry the block while it throws `AssertionError` (including `LogAssertionError`, `CommandFailedError`, `EventAssertionError`, `ServerAssertionError`); after `timeout`, rethrow the last one. Other exceptions (`ServerTaskException`, `AgentRequestException`, fukurou's own) are not retried. |
 | `awaitUntil(description, timeout = 30.seconds, interval = 500.milliseconds) { condition }` | Wait until `condition` returns `true`, else `AssertionError("timed out after …s waiting until <description>")`. |
 | `parallel { lane { … }; lane { … } }` | Run the lanes at the same time and wait for all of them. At most 16 lanes, no nesting, and client input to one player from one lane only. A failing lane does not stop the others; a dead server or the test's deadline stops all of them. |
 
@@ -628,6 +665,7 @@ Every call below becomes one entry in `tests[].steps` (`on` is `server`, a playe
 | `block` / `entities` / `worldState` / `currentTick` | `server` | `query` | `block 0 -61 0` / `entities type=minecraft:zombie …` / `world minecraft:overworld` / `tick` |
 | `awaitTicks(n)` | `server` | `wait_ticks` | `20` |
 | `execute(task)` | `server` | `execute` | the task name |
+| `run { }` | `server` | `run` | the class that contains the block; wrap it in `step(label) { }` to name it |
 | `events.record(types)` | `server` | `subscribe` | the types, comma separated |
 | `recorder.await` / `events.await` | `server` | `await_event` | the types / the type |
 | `recorder.awaitCount(n)` | `server` | `await_event` | `n x <types>` |
@@ -646,7 +684,7 @@ In a network, steps on a server behind the proxy have its label in front of `lab
 
 | What the test threw | `status` | `failure.phase` |
 | --- | --- | --- |
-| `AssertionError` (JUnit / kotlin.test assertions, `LogAssertionError`, `CommandFailedError`, `EventAssertionError`, `assertMatches`, `eventually` / `awaitUntil` giving up) | `failed` | the phase of the failing step (`beforeEach`, `fixture` or `scenario` for the test body) |
+| `AssertionError` (JUnit / kotlin.test assertions, `LogAssertionError`, `CommandFailedError`, `EventAssertionError`, `ServerAssertionError`, `assertMatches`, `eventually` / `awaitUntil` giving up) | `failed` | the phase of the failing step (`beforeEach`, `fixture` or `scenario` for the test body) |
 | `ServerTaskException`, `AgentRequestException`, any other exception from your code | `failed` | same |
 | `ServerUnavailableException` (the server died or the agent connection could not be restored) | `failed`, and every later test of that server is `skipped` (`server died during <id>`) | `scenario`; the run's `failure.phase` is `server` |
 | `ClientDiedException`, or input to a client that died | `error` | `client` |

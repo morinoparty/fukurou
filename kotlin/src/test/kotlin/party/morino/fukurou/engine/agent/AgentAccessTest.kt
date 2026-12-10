@@ -37,11 +37,13 @@ import party.morino.fukurou.error.AgentRequestException
 import party.morino.fukurou.error.ClientDiedException
 import party.morino.fukurou.error.FukurouException
 import party.morino.fukurou.error.HarnessTimeoutException
+import party.morino.fukurou.error.ServerAssertionError
 import party.morino.fukurou.error.ServerTaskException
 import party.morino.fukurou.error.ServerUnavailableException
 import party.morino.fukurou.error.SetupException
 import party.morino.fukurou.error.UnsupportedCapabilityException
 import party.morino.fukurou.event.EventAssertionError
+import party.morino.fukurou.eventually
 import party.morino.fukurou.result.RunRecorder
 import party.morino.fukurou.result.event.PlannedTest
 import party.morino.fukurou.result.model.enums.SessionKind
@@ -55,8 +57,14 @@ import party.morino.fukurou.state.EntityQuery
 import party.morino.fukurou.world.BlockPos
 import party.morino.fukurou.world.Location
 import party.morino.fukurou.world.Worlds
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.ObjectInputStream
+import java.io.ObjectOutputStream
 import java.net.ServerSocket
+import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.Callable
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -499,6 +507,85 @@ class AgentAccessTest {
         val error = assertThrows<AgentRequestException> { runBlocking { access.execute("once", null, 5.seconds) } }
         assertEquals("connection_lost", error.type)
         assertEquals(1, agent.requests.count { it.op == "execute" })
+    }
+
+    // --- run ---------------------------------------------------------------------
+
+    @Test
+    @DisplayName("run sends the block, classpath, plugins and timeout and returns the value, Unit or null")
+    fun run() {
+        val agent = agent { request ->
+            // 本物のエージェントと同じく、復元して呼んだ結果を返す
+            val bytes = Base64.getDecoder().decode(request["block"]!!.jsonPrimitive.content)
+            val value = (ObjectInputStream(ByteArrayInputStream(bytes)).readObject() as Callable<*>).call()
+            ok(
+                request.id,
+                buildJsonObject {
+                    put("value", if (value == null || value == Unit) JsonNull else JsonPrimitive(serialized(value)))
+                    put("unit", value == Unit)
+                },
+            )
+        }
+        val names = listOf("Alice", "Bob")
+        inTest {
+            val access = connected(agent)
+            assertEquals(listOf("ALICE", "BOB"), access.run(listOf("Tazuna", "Lib"), 5.seconds) { names.map { it.uppercase() } })
+            val unit: Unit = access.run(emptyList(), 5.seconds) { }
+            assertEquals(Unit, unit)
+            assertNull(access.run<String?>(emptyList(), 5.seconds) { null })
+        }
+        val first = agent.requests.first()
+        assertEquals("run", first.op)
+        assertEquals(listOf("Tazuna", "Lib"), first["plugins"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(BlockCodec.classpath, first["classpath"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(5000, first["timeoutMs"]!!.jsonPrimitive.int)
+        assertEquals(List(3) { Triple("server", "run", "AgentAccessTest") }, steps().map { Triple(it.on, it.action, it.label) })
+    }
+
+    @Test
+    @DisplayName("run turns a server AssertionError into ServerAssertionError that eventually retries, and the rest into ServerTaskException")
+    fun runFailures() {
+        val trace = "org.opentest4j.AssertionFailedError: expected 1\n\tat ATest.kt:12"
+        val agent = agent { request ->
+            when (agent.requests.size) {
+                1, 2 -> error(request.id, "task_failed", "expected 1", "org.opentest4j.AssertionFailedError", trace, assertion = true)
+                3 -> ok(request.id, buildJsonObject { put("value", JsonNull); put("unit", true) })
+                else -> error(request.id, "task_failed", "boom", "java.lang.IllegalStateException", "java.lang.IllegalStateException: boom\n\tat X")
+            }
+        }
+        inTest {
+            val access = connected(agent)
+            val failed = assertThrows<ServerAssertionError> { runBlocking { access.run(emptyList(), 5.seconds) { } } }
+            assertEquals("expected 1", failed.message)
+            assertEquals("org.opentest4j.AssertionFailedError", failed.remoteType)
+            assertEquals(trace, failed.remoteStackTrace)
+            assertTrue("ATest.kt:12" in failed.cause?.message.orEmpty())
+            eventually(5.seconds, 10.milliseconds) { access.run(emptyList(), 5.seconds) { } }
+            val error = assertThrows<ServerTaskException> { runBlocking { access.run(emptyList(), 5.seconds) { } } }
+            assertEquals(listOf("run", "java.lang.IllegalStateException"), listOf(error.task, error.remoteType))
+            assertTrue("at X" in error.cause?.message.orEmpty())
+        }
+        assertEquals(4, agent.requests.size)
+    }
+
+    @Test
+    @DisplayName("run is not sent twice after a reconnect, and an unserializable block is not sent at all")
+    fun runNotRetried() {
+        val agent = agent { request -> if (request.op == "run") close() else reply(request) }
+        val access = runBlocking { connected(agent) }
+        val notSerializable = Any()
+        assertThrows<IllegalArgumentException> { runBlocking { access.run(emptyList(), 5.seconds) { notSerializable.hashCode() } } }
+        assertEquals(0, agent.requests.size)
+        val error = assertThrows<AgentRequestException> { runBlocking { access.run(emptyList(), 5.seconds) { } } }
+        assertEquals("connection_lost", error.type)
+        assertEquals(1, agent.requests.count { it.op == "run" })
+    }
+
+    /** Java の直列化 + base64。 */
+    private fun serialized(value: Any): String {
+        val bytes = ByteArrayOutputStream()
+        ObjectOutputStream(bytes).use { it.writeObject(value) }
+        return Base64.getEncoder().encodeToString(bytes.toByteArray())
     }
 
     // --- イベント ------------------------------------------------------------------

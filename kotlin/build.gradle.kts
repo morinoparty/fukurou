@@ -186,6 +186,9 @@ testing.suites.register<JvmTestSuite>("agentTest") {
     useJUnitJupiter(libs.versions.junit.asProvider())
     dependencies {
         implementation(project())
+        // server.run { } の中で使う Bukkit API とコンパニオンプラグインのクラス（実行時のクラスパスにも要る）
+        implementation("io.papermc.paper:paper-api:1.20.4-R0.1-SNAPSHOT")
+        implementation(project(":e2e-companion"))
         // execute の引数と戻り値（@Serializable）。コアは implementation で持つので、ここでも宣言する
         implementation(libs.kotlinx.serialization.json)
     }
