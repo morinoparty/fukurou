@@ -190,6 +190,31 @@ jobs:
           assert isinstance(smoke, list) and len(smoke) == 1, smoke
           ' "$ALL" "$SMOKE"
 
+  versions-no-checkout:
+    # README の例のように、チェックアウトの無いジョブ（空のワークスペース）で versions アクションが動く
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: fukurou
+          persist-credentials: false
+
+      # uses: owner/repo/versions@ref と同じく、アクションをワークスペースの外に置く
+      - name: Move the action out of the workspace
+        run: |
+          mv fukurou ../fukurou-action
+          test -z "$(ls -A)"
+
+      - uses: ./../fukurou-action/versions
+        id: versions
+        with:
+          minecraft-version: 1.21.11
+
+      - name: Check the resolved matrix
+        env:
+          MATRIX: ${{ steps.versions.outputs.matrix }}
+        run: test "$MATRIX" = '["1.21.11"]'
+
   e2e:
     # 本物の Paper と Minecraft クライアントで e2eTest（SmokeTest、2 台同時の MultiServerTest、
     # エージェント経由の状態・イベント・execute と入力を組み合わせる V3Test、
