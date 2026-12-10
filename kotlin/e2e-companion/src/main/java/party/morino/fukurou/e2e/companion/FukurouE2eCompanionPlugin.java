@@ -4,6 +4,13 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -32,6 +39,9 @@ import party.morino.fukurou.agent.api.TaskContext;
  *   <li>{@code e2e:set-flag}: {@code {"key"?, "value"}}（または文字列）の値を覚える。key の既定は "default"。
  *   <li>{@code e2e:get-flag}: {@code {"key"?}}（または key の文字列、または null）の値を返す。無ければ null。
  * </ul>
+ *
+ * <p>config.yml に {@code http-port} があれば、127.0.0.1 のそのポートで HTTP サーバーも開く（HttpTest）。{@code GET /health} は
+ * {@code {"status":"ok"}}、{@code POST /echo} は要求の本文を 201 で返す。
  */
 public final class FukurouE2eCompanionPlugin extends JavaPlugin {
     /** e2e:set-flag / e2e:get-flag の key の既定。 */
@@ -43,8 +53,13 @@ public final class FukurouE2eCompanionPlugin extends JavaPlugin {
     /** e2e:set-flag で覚えた値。 */
     private final Map<String, String> flags = new ConcurrentHashMap<>();
 
+    /** http-port で開いた HTTP サーバー。設定が無ければ null。 */
+    private HttpServer http;
+
     @Override
     public void onEnable() {
+        int port = getConfig().getInt("http-port", 0);
+        if (port > 0) openHttp(port);
         register("e2e:echo", context -> JsonParser.parseString(context.argsJson()));
         register("e2e:count-blocks", this::countBlocks);
         register("e2e:fail", context -> {
@@ -93,9 +108,29 @@ public final class FukurouE2eCompanionPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (http != null) http.stop(0);
         registered.forEach(FukurouTasks::unregister);
         registered.clear();
         flags.clear();
+    }
+
+    private void openHttp(int port) {
+        try {
+            http = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
+        } catch (IOException error) {
+            throw new UncheckedIOException("could not open the HTTP server on port " + port, error);
+        }
+        http.createContext("/health", exchange -> reply(exchange, 200, "{\"status\":\"ok\"}".getBytes(StandardCharsets.UTF_8)));
+        http.createContext("/echo", exchange -> reply(exchange, 201, exchange.getRequestBody().readAllBytes()));
+        http.start();
+    }
+
+    private static void reply(HttpExchange exchange, int status, byte[] body) throws IOException {
+        try (exchange) {
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, body.length == 0 ? -1 : body.length);
+            exchange.getResponseBody().write(body);
+        }
     }
 
     private void register(String name, FukurouTask task) {

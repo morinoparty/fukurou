@@ -15,6 +15,8 @@ import party.morino.fukurou.Fukurou
 import party.morino.fukurou.engine.audience.BossBarSync
 import party.morino.fukurou.engine.boot.JavaCheck
 import party.morino.fukurou.engine.boot.ServerBoot
+import party.morino.fukurou.engine.boot.ServerFileSet
+import party.morino.fukurou.engine.http.HttpAccess
 import party.morino.fukurou.engine.log.Ansi
 import party.morino.fukurou.engine.log.LogWindow
 import party.morino.fukurou.engine.log.WindowedLogView
@@ -32,6 +34,7 @@ import party.morino.fukurou.error.FukurouException
 import party.morino.fukurou.error.ServerUnavailableException
 import party.morino.fukurou.error.SetupException
 import party.morino.fukurou.error.UnsupportedCapabilityException
+import party.morino.fukurou.http.HttpTarget
 import party.morino.fukurou.log.LogMark
 import party.morino.fukurou.log.LogMatch
 import party.morino.fukurou.log.LogView
@@ -97,9 +100,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.io.path.ExperimentalPathApi
-import kotlin.io.path.copyToRecursively
-import kotlin.io.path.deleteRecursively
 import kotlin.io.path.isRegularFile
 import kotlin.reflect.KClass
 import kotlin.time.Duration
@@ -409,18 +409,10 @@ internal class ServerInstance private constructor(
             enabled = enabled,
         )
 
-    /**
-     * 最初にコピーするディレクトリ。provision は 1 つしか受け取らないので、複数なら宣言順に重ねた 1 つにまとめる。
-     */
-    @OptIn(ExperimentalPathApi::class)
+    /** 起動前にサーバーのディレクトリへ置くファイル。中身には秘密が入りうるので、ログにはパスだけを残す。 */
     private fun serverFiles(): Path? {
-        val directories = definition.serverFiles
-        if (directories.size <= 1) return directories.firstOrNull()
-        val merged = dirs.root.resolve("server-files")
-        if (Files.exists(merged)) merged.deleteRecursively()
-        // 後に宣言したディレクトリのファイルが勝つ（上書きする）
-        directories.forEach { source -> source.copyToRecursively(merged, followLinks = false, overwrite = true) }
-        return merged
+        definition.files.forEach { (path, _) -> harness.info("server file $path") }
+        return ServerFileSet.write(dirs.root.resolve("server-files"), definition.serverFiles, definition.files)
     }
 
     // --- 参加 --------------------------------------------------------------------
@@ -558,6 +550,15 @@ internal class ServerInstance private constructor(
 
     override suspend fun execute(task: String, args: JsonElement?, timeout: Duration): JsonElement =
         agentAccess.execute(task, args, timeout)
+
+    // --- HTTP ------------------------------------------------------------------------
+
+    override fun http(port: String): HttpTarget {
+        val number = requireNotNull(definition.ports[port]) {
+            "port '$port' is not declared on $resultId; declared ports: ${definition.ports.keys.joinToString(", ").ifEmpty { "none" }}"
+        }
+        return HttpAccess(this, port, number, ::checkServerAlive)
+    }
 
     // --- ログ ------------------------------------------------------------------------
 

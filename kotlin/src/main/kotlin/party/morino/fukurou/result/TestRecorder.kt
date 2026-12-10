@@ -6,6 +6,7 @@ import party.morino.fukurou.result.event.TestOutcome
 import party.morino.fukurou.result.model.enums.StepStatus
 import party.morino.fukurou.result.model.enums.TestFailurePhase
 import party.morino.fukurou.result.model.enums.TestStatus
+import party.morino.fukurou.result.model.step.HttpExchangeInfo
 import party.morino.fukurou.result.model.step.StepResult
 import party.morino.fukurou.result.model.test.LogRange
 import party.morino.fukurou.result.model.test.ResetInfo
@@ -76,6 +77,9 @@ internal class TestRecorder(
 
     /** 撮ったスクリーンショットと、撮ったステップの仮 id。 */
     private val screenshots = mutableListOf<Pair<ScreenshotInfo, Long?>>()
+
+    /** http ステップの仮 id → 要求と応答。 */
+    private val exchanges = mutableMapOf<Long, HttpExchangeInfo>()
 
     /** ログのパス → このテストの間の行。 */
     private var logRanges: Map<String, LogRange>? = null
@@ -186,6 +190,13 @@ internal class TestRecorder(
         screenshots += info to provisionalStepId
     }
 
+    /** http ステップの要求と応答を入れる（応答が届いたら、送る前の記録を置き換える）。 */
+    @Synchronized
+    fun setHttpExchange(info: HttpExchangeInfo, provisionalStepId: Long) {
+        if (finished) return warn("http step $provisionalStepId of $id was recorded after the test was closed; ignoring it")
+        exchanges[provisionalStepId] = info
+    }
+
     /**
      * 失敗を記録する。最初の失敗だけを残す（後続の失敗は最初の失敗の結果であることが多いため）。
      *
@@ -246,6 +257,7 @@ internal class TestRecorder(
         indexOf.clear()
         blocks.clear()
         screenshots.clear()
+        exchanges.clear()
         logRanges = null
         startedAt = null
         durationMs = null
@@ -314,6 +326,7 @@ internal class TestRecorder(
             repeat = repeat?.let(::listOf),
             startedAt = Timestamps.millis(startedAt),
             finishedAt = finishedAt?.let(Timestamps::millis),
+            http = exchanges[provisionalId],
         )
 
     /** 定数。 */

@@ -56,6 +56,12 @@ public class ServerDefinition internal constructor(
     /** 最初にコピーするディレクトリ。 */
     internal val serverFiles: List<Path> = spec.serverFileDirectories.toList()
 
+    /** 起動前に書くファイル（パス to 中身、宣言順）。 */
+    internal val files: List<Pair<String, String>> = spec.files.toList()
+
+    /** プラグインが開くポート（名前 → 番号）。 */
+    internal val ports: Map<String, Int> = spec.ports.toMap()
+
     init {
         // label は run id とディレクトリ名に使うので、build_manifest の規則に合わない値は起動前に弾く
         if (!LABEL.matches(label) || label.length > MAX_LABEL_LENGTH) {

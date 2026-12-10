@@ -128,6 +128,60 @@
       "title": "FukurouInfo",
       "type": "object"
     },
+    "HttpExchangeInfo": {
+      "properties": {
+        "method": {
+          "title": "Method",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
+        },
+        "requestBody": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Requestbody"
+        },
+        "responseBody": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Responsebody"
+        }
+      },
+      "required": [
+        "method",
+        "url"
+      ],
+      "title": "HttpExchangeInfo",
+      "type": "object"
+    },
     "JavaInfo": {
       "properties": {
         "server": {
@@ -207,8 +261,8 @@
           "type": "string"
         },
         "server": {
-          "const": "paper",
           "default": "paper",
+          "pattern": "^[a-z][a-z0-9]*$",
           "title": "Server",
           "type": "string"
         },
@@ -758,6 +812,17 @@
           ],
           "default": null,
           "title": "Finishedat"
+        },
+        "http": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HttpExchangeInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [

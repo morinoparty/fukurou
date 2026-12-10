@@ -342,6 +342,7 @@ class StampArena : GameServerExtension() {
 | `clientHeap` | `1536M` | Client `-Xmx`. |
 | `plugins { … }` | | `underTest(source)` (role `under-test`) and `dependency(source)` (role `dependency`), installed in declaration order. |
 | `serverFiles(dir)` | | Copy a directory into the server directory before it starts (for example `plugins/MyPlugin/config.yml`). |
+| `port(name)`, `file(path, content)` | | Choose a port for a plugin and write a file before the start. See [HTTP and files](#http-and-files). |
 
 Plugin sources (`party.morino.fukurou.plugin.PluginSource`):
 
@@ -402,6 +403,7 @@ All servers and clients of the JVM share a memory budget, `fukurou.memoryBudgetM
 | `block(at, world)`, `entities(query)`, `worldState(world)`, `currentTick()`, `awaitTicks(ticks)` | [Server state](#server-state) through the agent. |
 | `events` | [Events](#events). |
 | `execute(task, args, timeout)` | [Run a companion task](#running-tasks-on-the-server). |
+| `http(port)` | [HTTP requests](#http-and-files) to a port declared with `ServerSpec.port`. |
 | `fixture(name) { }` | Record the steps inside as phase `fixture` with that fixture name (`^[A-Za-z0-9][A-Za-z0-9_.-]*$`). |
 | `capability<C>()` (or `capability(C::class)`) / `require<C>()` | Low-level capabilities of the server type: `null` / `UnsupportedCapabilityException` when the type does not provide `C`. |
 | Adventure `Audience` | `sendMessage`, `showTitle`, `playSound`, boss bars… are sent to every joined player (as console commands). |
@@ -498,6 +500,45 @@ The companion plugin must `depend: [FukurouAgent]` and must not shade the API cl
 
 Failures: an exception thrown by the task is `ServerTaskException` (`task`, `remoteType`, `remoteStackTrace`; an `AssertionError` thrown on the server shows up as `remoteType = "java.lang.AssertionError"`), an unknown task is `AgentRequestException("not_found")`, a task that does not finish within `timeout` is `HarnessTimeoutException`, and a return value that cannot be converted is a `FukurouException` (agent error `internal`).
 
+### HTTP and files
+
+A plugin that opens its own HTTP server can be tested without a client. `port` chooses the port, `file` writes it into the plugin's configuration before the server starts, and `server.http` sends requests to it:
+
+```kotlin
+override fun ServerSpec.configure() {
+    label = "mineauth"
+    val api = port("api")
+    file("plugins/MineAuth/config.yml", "port: $api\n")
+    plugins { underTest(PluginSource.systemProperty("mineauth")) }
+}
+
+@Test
+suspend fun health(server: GameServer) {
+    val api = server.http("api")
+    val response = eventually { api.get("/health").also { assertEquals(200, it.status) } }
+    assertEquals("ok", response.json().jsonObject["status"]!!.jsonPrimitive.content)
+}
+```
+
+`ServerSpec`:
+
+- `port(name): Int` returns a free port between 20000 and 29999. The same name gives the same number within one `configure()`. Names match `^[a-z0-9]+(?:-[a-z0-9]+)*$`. fukurou does not hold the port open, so in the rare case that another process takes it before the plugin does, the plugin fails to bind and the requests fail.
+- `file(path, content)` writes `content` as it is (UTF-8) to `path` inside the server directory, again for every session. Absolute paths and `..` are a `SetupException`. Files go on top of the `serverFiles` directories, in declaration order, and the files fukurou manages (`server.properties`, `eula.txt`, the agent's configuration) go on top of those. The content is not written to `harness.log` or `result.json`, so it may hold a database password; read such values with `System.getenv`.
+- `configure()` can run more than once per test run, and `port` may return another number each time. Use the number only inside that `configure()` call, and `server.http(name)` in tests.
+
+`HttpTarget` (`server.http(name)`; an undeclared name is an `IllegalArgumentException`):
+
+| Member | Description |
+| --- | --- |
+| `port`, `baseUri` | The number, and `http://127.0.0.1:<port>`. |
+| `get(path, headers = emptyMap())` | `path` starts with `/` and may contain a query. |
+| `post(path, body, headers = emptyMap())` | Sends `Content-Type: application/json` unless `headers` has one. |
+| `request(method, path, body = null, headers = emptyMap(), timeout = 10.seconds)` | Any method. |
+
+They return an `HttpReply` with `status`, `headers`, `text` (decoded with the charset of `Content-Type`, else UTF-8), `header(name)` (case-insensitive, first value) and `json()` (an `AssertionError` when the body is not JSON). A 4xx or 5xx status is a normal reply, and redirects are not followed. A refused or broken connection or a timeout is an `HttpConnectionError`, which is an `AssertionError`, so `eventually` retries it while the plugin starts.
+
+Every request is recorded as a step with the method, URL, status and the first 4096 characters of both bodies. **Results are often published, so do not put real credentials in the URL or the body.** Headers are never recorded. Attempts inside `eventually` only leave the method, path and status in `harness.log`; to keep the last reply in `result.json`, send the request once more after `eventually`.
+
 ### Flow
 
 | Function | Description |
@@ -505,7 +546,7 @@ Failures: an exception thrown by the task is `ServerTaskException` (`task`, `rem
 | `pause(duration)` | A recorded wait, cut short by the test's deadline. |
 | `step(label) { … }` | Record the block as one step named `label`; the steps inside are recorded too. |
 | `repeat(times) { index -> … }` | Run the block `times` (0..1000; 0 does nothing) times; `index` is 0-based. The steps inside carry `repeat: [{block, iteration, of}]` (iteration 1-based). Cannot be nested; works inside `parallel` lanes and around `parallel`. See [the note on `repeat` and imports](#repeat-and-imports). |
-| `eventually(timeout = 10.seconds, interval = 500.milliseconds) { … }` | Retry the block while it throws `AssertionError` (including `LogAssertionError`, `CommandFailedError`, `EventAssertionError`); after `timeout`, rethrow the last one. Other exceptions (`ServerTaskException`, `AgentRequestException`, fukurou's own) are not retried. |
+| `eventually(timeout = 10.seconds, interval = 500.milliseconds) { … }` | Retry the block while it throws `AssertionError` (including `LogAssertionError`, `CommandFailedError`, `EventAssertionError`, `HttpConnectionError`); after `timeout`, rethrow the last one. Other exceptions (`ServerTaskException`, `AgentRequestException`, fukurou's own) are not retried. |
 | `awaitUntil(description, timeout = 30.seconds, interval = 500.milliseconds) { condition }` | Wait until `condition` returns `true`, else `AssertionError("timed out after …s waiting until <description>")`. |
 | `parallel { lane { … }; lane { … } }` | Run the lanes at the same time and wait for all of them. At most 16 lanes, no nesting, and client input to one player from one lane only. A failing lane does not stop the others; a dead server or the test's deadline stops all of them. |
 
@@ -576,6 +617,7 @@ Every call below becomes one entry in `tests[].steps` (`on` is `server`, a playe
 | `block` / `entities` / `worldState` / `currentTick` | `server` | `query` | `block 0 -61 0` / `entities type=minecraft:zombie …` / `world minecraft:overworld` / `tick` |
 | `awaitTicks(n)` | `server` | `wait_ticks` | `20` |
 | `execute(task)` | `server` | `execute` | the task name |
+| `http(port).get` / `post` / `request` | `server` | `http` | `GET api /health` (without the query; `http` holds the exchange) |
 | `events.record(types)` | `server` | `subscribe` | the types, comma separated |
 | `recorder.await` / `events.await` | `server` | `await_event` | the types / the type |
 | `recorder.awaitCount(n)` | `server` | `await_event` | `n x <types>` |
@@ -592,7 +634,7 @@ Every call below becomes one entry in `tests[].steps` (`on` is `server`, a playe
 
 | What the test threw | `status` | `failure.phase` |
 | --- | --- | --- |
-| `AssertionError` (JUnit / kotlin.test assertions, `LogAssertionError`, `CommandFailedError`, `EventAssertionError`, `assertMatches`, `eventually` / `awaitUntil` giving up) | `failed` | the phase of the failing step (`beforeEach`, `fixture` or `scenario` for the test body) |
+| `AssertionError` (JUnit / kotlin.test assertions, `LogAssertionError`, `CommandFailedError`, `EventAssertionError`, `HttpConnectionError`, `assertMatches`, `eventually` / `awaitUntil` giving up) | `failed` | the phase of the failing step (`beforeEach`, `fixture` or `scenario` for the test body) |
 | `ServerTaskException`, `AgentRequestException`, any other exception from your code | `failed` | same |
 | `ServerUnavailableException` (the server died or the agent connection could not be restored) | `failed`, and every later test of that server is `skipped` (`server died during <id>`) | `scenario`; the run's `failure.phase` is `server` |
 | `ClientDiedException`, or input to a client that died | `error` | `client` |

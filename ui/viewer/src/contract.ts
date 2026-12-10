@@ -32,7 +32,8 @@ export interface FukurouInfo {
 
 export interface MinecraftInfo {
   version: string;
-  server: "paper";
+  /** サーバーの種類（"paper"、プロキシのネットワークでは "velocity"） */
+  server: string;
   build: number | null;
   channel: string | null;
 }
@@ -142,6 +143,18 @@ export interface StepResult {
   /** fukurou 2.1: 実行を始めた / 終えた時刻（ISO 8601）。実行しなかったステップは null */
   startedAt?: string | null;
   finishedAt?: string | null;
+  /** http アクションのときだけ要求と応答 */
+  http?: HttpExchangeInfo | null;
+}
+
+/** プラグインの HTTP サーバーへの要求と応答。本文は先頭 4096 文字まで。ヘッダーは記録しない */
+export interface HttpExchangeInfo {
+  method: string;
+  url: string;
+  /** 応答が無ければ status と responseBody は null */
+  status: number | null;
+  requestBody: string | null;
+  responseBody: string | null;
 }
 
 /** parallel ブロックの中の位置。同じ block のステップは同時に実行され、同じ lane のステップは順に実行された */

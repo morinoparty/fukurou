@@ -6,6 +6,7 @@ import party.morino.fukurou.result.event.TestOutcome
 import party.morino.fukurou.result.model.enums.RunFailurePhase
 import party.morino.fukurou.result.model.enums.SessionKind
 import party.morino.fukurou.result.model.session.LogInfo
+import party.morino.fukurou.result.model.step.HttpExchangeInfo
 import party.morino.fukurou.result.model.suite.PluginInfo
 import party.morino.fukurou.result.model.test.LogRange
 import party.morino.fukurou.result.model.test.ResetInfo
@@ -47,6 +48,9 @@ internal interface RunObserver {
 
     /** スクリーンショットの撮影。 */
     fun screenshotTaken(testId: String, info: ScreenshotInfo, provisionalStepId: Long?)
+
+    /** http ステップの要求と応答。同じステップの 2 回目は前の記録を置き換える。 */
+    fun httpExchanged(testId: String, info: HttpExchangeInfo, provisionalStepId: Long)
 
     /** テストの終了。 */
     fun testFinished(testId: String, outcome: TestOutcome, logRanges: Map<String, LogRange>)

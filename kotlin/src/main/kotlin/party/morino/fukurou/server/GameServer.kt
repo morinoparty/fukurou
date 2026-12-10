@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.serializer
 import party.morino.fukurou.error.UnsupportedCapabilityException
 import party.morino.fukurou.event.ServerEvents
+import party.morino.fukurou.http.HttpTarget
 import party.morino.fukurou.log.LogMark
 import party.morino.fukurou.log.LogMatch
 import party.morino.fukurou.log.LogView
@@ -114,6 +115,9 @@ public interface GameServer : ForwardingAudience, AutoCloseable {
      * （execute ステップ）。戻り値が null なら JsonNull。タスクが投げたら ServerTaskException。
      */
     public suspend fun execute(task: String, args: JsonElement? = null, timeout: Duration = 30.seconds): JsonElement
+
+    /** ServerSpec.port(port) で決めたポートへの HTTP。宣言していない名前は一覧つきの IllegalArgumentException。 */
+    public fun http(port: String): HttpTarget
 
     /** ステップを phase=fixture / fixture=name で記録する。名前は ^[A-Za-z0-9][A-Za-z0-9_.-]*$。 */
     public suspend fun <T> fixture(name: String, block: suspend GameServer.() -> T): T
