@@ -23,7 +23,7 @@ Resolves a version spec against Mojang's version manifest and the Paper API, and
     minecraft-version: 1.21.6-
 ```
 
-The resolution is done by fukurou's Kotlin command line (`party.morino.fukurou.cli.FukurouCli`), which the action runs with `kotlin/gradlew -q fukurouCli` from the action's own checkout. To do that, it runs `actions/setup-java` with Java 21 and `gradle/actions/setup-gradle`. `actions/setup-java` changes `JAVA_HOME` and `PATH` for the rest of the job, so run this action in its own job (as in the README) or set up Java again afterwards.
+The resolution is done by fukurou's Kotlin command line (`party.morino.fukurou.cli.FukurouCli`), which the action builds from its own checkout and keeps in the Actions cache, so only the first run with a given fukurou version runs Gradle. The job needs no checkout. The action runs `actions/setup-java` with Java 21. `actions/setup-java` changes `JAVA_HOME` and `PATH` for the rest of the job, so run this action in its own job (as in the README) or set up Java again afterwards.
 
 ### Inputs
 

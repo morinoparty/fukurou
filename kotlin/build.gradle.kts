@@ -83,17 +83,25 @@ val generateVersion = tasks.register<WriteProperties>("generateVersion") {
 // 生成した version.properties をリソースに含める（META-INF/fukurou/ の 3 階層上がリソースのルート）
 sourceSets.main { resources.srcDir(generateVersion.map { it.destinationFile.get().asFile.parentFile.parentFile.parentFile }) }
 
-// Kotlin の CLI（v3 設計 V9）。versions アクションが ./gradlew -q fukurouCli --args="versions 1.21.6- --output m.json" で使う
+// Kotlin の CLI（v3 設計 V9）。
+// main の runtimeClasspath はエージェントの jar（generateAgentResource）を含み、それをビルドするには
+// repo.papermc.io の paper-api が要る。版の解決には要らないので、クラス・version.properties・依存だけにする
+val fukurouCliClasspath = files(
+    sourceSets.main.map { it.output.classesDirs },
+    generateVersion.map { it.destinationFile.get().asFile.parentFile.parentFile.parentFile },
+    configurations.runtimeClasspath,
+)
+// versions アクションは、ここに集めたものをキャッシュし、Gradle なしの java で動かす
+tasks.register<Sync>("installFukurouCli") {
+    description = "Collects the classes and jars of the fukurou command line into build/fukurou-cli."
+    from(fukurouCliClasspath)
+    into(layout.buildDirectory.dir("fukurou-cli"))
+}
+// 手元では ./gradlew -q fukurouCli --args="versions 1.21.6- --output m.json" で動かす
 tasks.register<JavaExec>("fukurouCli") {
     group = "application"
     description = "Runs the fukurou command line (versions <spec> [--max-versions N] [--paper-channel C] [--output FILE])."
-    // main の runtimeClasspath はエージェントの jar（generateAgentResource）を含み、それをビルドするには
-    // repo.papermc.io の paper-api が要る。版の解決には要らないので、クラス・version.properties・依存だけにする
-    classpath = files(
-        sourceSets.main.map { it.output.classesDirs },
-        generateVersion.map { it.destinationFile.get().asFile.parentFile.parentFile.parentFile },
-        configurations.runtimeClasspath,
-    )
+    classpath = fukurouCliClasspath
     mainClass.set("party.morino.fukurou.cli.FukurouCli")
 }
 

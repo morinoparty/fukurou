@@ -21,7 +21,7 @@ v3 では JSON / YAML のシナリオと Python の実行系をすべて削除�
 | V6 | **入力の拡張**: `keyDown` / `keyUp` / `holdKey` / `holding {}`、`mouseMove` / `click` / `holdMouse` / `scroll`、`selectHotbar`、`look`（サーバー側の回転）。 | 移動・ブロックの破壊と設置・GUI の操作。 |
 | V7 | **流れの補助**: `step(label) {}`（任意のステップを記録）、`repeat(n) {}`（`RepeatInfo` を記録）、`eventually {}` / `awaitUntil {}`（期限内の再試行）、スクリーンショットの画素の取得と基準画像との比較。 | 条件待ちと独自の検査。 |
 | V8 | **サーバーの Java の自動選択**: `fukurou.serverJava` の既定を `auto` にし、`max(Mojang の要求, プラグインの class major - 44)` と一致する JDK を使う。テストの JVM が一致すればそれを、違えば GitHub のランナーの `JAVA_HOME_<major>_X64`（arm は `_ARM64`）を、それも無ければ Temurin を Adoptium から `<workDir>/cache/jdks/temurin-<major>/` にダウンロードする。`current` で常にテストの JVM、パスで固定。 | 1 つのテスト JVM で 1.20〜26.x の行列を回す。アクションで JDK を選ばなくてよい。 |
-| V9 | **versions の解決を Kotlin に移す**: `party.morino.fukurou.cli.FukurouCli`（`versions`）。`versions` アクションは `kotlin/gradlew fukurouCli` を実行する。並びは Mojang のマニフェストの順（数値の順ではない）。 | Python を消す。 |
+| V9 | **versions の解決を Kotlin に移す**: `party.morino.fukurou.cli.FukurouCli`（`versions`）。`versions` アクションは `installFukurouCli` でビルドしたものをキャッシュし、`java` で実行する。並びは Mojang のマニフェストの順（数値の順ではない）。 | Python を消す。 |
 | V10 | **ルートのアクション**は薄い Gradle 実行器にする: システムの依存とキャッシュ → JDK → `./gradlew <task>`（設定は `FUKUROU_*` 環境変数で渡す）→ artifact のアップロード → `jq` で `*/result.json` を集計した outputs とステップの要約。 | 利用者のビルドスクリプトに `-P` の転送を書かせない。 |
 | V11 | 公開する Maven の成果物は `com.github.morinoparty:fukurou` の 1 つだけ。エージェント（`kotlin/agent`）と API（`kotlin/agent-api`）は公開しないサブプロジェクトで、成果物はコアの jar に入れる。 | JitPack は複数モジュールだと座標が変わる。 |
 | V12 | `FukurouConfig` は既知のキーをすべて環境変数からも読む（`fukurou.minecraftVersion` ↔ `FUKUROU_MINECRAFT_VERSION`）。優先順位は v2 と同じ（プロパティ > 環境変数 > `.default`）で、環境変数と `.default` は既知のキーすべてに効く。解決した値は `FukurouConfig.properties` にも書き戻す（`Paper.fromProperties` などの種類のファクトリが同じ値を読めるように）。`fukurou.plugin.<key>` は既知のキーではないので、システムプロパティでしか渡せない。 | V10。 |
@@ -247,6 +247,6 @@ suspend fun Screenshot.assertMatches(baseline: Path, maxDifferentRatio: Double =
 ## 4. アクション
 
 - `morinoparty/fukurou@v3`: 入力は `accept-eula`、`minecraft-version`、`paper-channel`、`paper-build`、`working-directory`、`gradle-task`（既定 `gameTest`）、`gradle-args`、`java-version`（Gradle を動かす JDK、既定 21）、`work-dir`、`out-dir`、`upload-artifact`、`artifact-name`、`retention-days`、`github-token`、`skip-system-deps`。出力は `result` / `tests-summary` / `failed-tests` / `result-file`（最初の result.json）/ `artifact-name` / `out-dir`。`failed-tests` は v2 の素の id ではなく `<run の label か id>/<test id>`（1 つの artifact に複数の run があるため）。
-- `morinoparty/fukurou/versions@v3`: 入出力は v2 と同じ。`actions/setup-java`（21）と `kotlin/gradlew -q fukurouCli --args=…` で動く。
+- `morinoparty/fukurou/versions@v3`: 入出力は v2 と同じ。`actions/setup-java`（21）で動く。CLI は初回だけ `installFukurouCli` でビルドし、このアクション自身のソースのハッシュをキーにキャッシュする（呼び出し元のチェックアウトは要らない）。
 - `morinoparty/fukurou/setup@v3`: v2 と同じ（自分で Gradle を呼ぶ利用者向け）。
 - `morinoparty/fukurou/ui@v3`: v2 と同じ。
