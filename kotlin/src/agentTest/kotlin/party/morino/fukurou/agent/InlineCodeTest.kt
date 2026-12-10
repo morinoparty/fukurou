@@ -21,6 +21,9 @@ import party.morino.fukurou.eventually
 import party.morino.fukurou.server.GameServer
 import party.morino.fukurou.world.BlockPos
 import java.io.Serializable
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -63,6 +66,13 @@ class InlineCodeTest {
         }
         assertEquals("GOLD_BLOCK", placed)
         assertEquals(Key.key("minecraft:gold_block"), server.block(BlockPos(4, 100, 4)).type)
+    }
+
+    @Test
+    @DisplayName("other users cannot read the server directory, which holds the agent token and the RCON password")
+    suspend fun privateDirectory(server: GameServer) {
+        val permissions = server.run { PosixFilePermissions.toString(Files.getPosixFilePermissions(Path.of("").toAbsolutePath())) }
+        assertEquals("rwx------", permissions)
     }
 
     @Test

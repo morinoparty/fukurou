@@ -411,7 +411,7 @@ class TravelTest {
 - `alice.leave()` closes the client and waits until the server saw her leave; until `alice.rejoin()` starts it again, input and `state()` throw `IllegalStateException`. She rejoins on the first backend. Both also work on a single Paper server.
 - Before each test every player returns to the first backend and all servers are reset. Commands cannot change players who are not on a server, so **what a player has on the other servers (inventory, position) stays there between tests**. Clear it after `switchTo`, or use `@FreshServer`.
 - The proxy and every backend have their own run directory (`velocity-26.3-lobby-network`, `paper-26.3-lobby-network-lobby`, …) with their own logs. The tests, screenshots and client logs are in the proxy's; steps on a backend have its label in front (`game: myplugin start`), and the backends' `result.json` files have no tests.
-- A test may end while a plugin's transfer is still running. The next test finds the player missing, relaunches the client and resets again, which takes much longer than ending the test with `awaitServer`.
+- End a test that starts a transfer with `awaitServer`. If the player moves while the next test is being reset, fukurou relaunches the client and resets again, which takes much longer; a move that happens after the reset lands in the middle of that test.
 - If one server dies, the whole network is stopped and the remaining tests are skipped. The failure is recorded on the proxy and on the server that died.
 
 ### Isolation
