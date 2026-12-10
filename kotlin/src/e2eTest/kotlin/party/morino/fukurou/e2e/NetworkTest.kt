@@ -5,6 +5,11 @@ import net.kyori.adventure.key.Key
 import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
 import org.bukkit.entity.Pig
+import org.bukkit.event.EventHandler
+import org.bukkit.event.HandlerList
+import org.bukkit.event.Listener
+import org.bukkit.event.player.PlayerJoinEvent
+import org.bukkit.event.player.PlayerQuitEvent
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -21,6 +26,15 @@ import org.junit.jupiter.api.fail
 import party.morino.fukurou.eventually
 import party.morino.fukurou.server.GameServer
 import kotlin.math.abs
+
+/** 参加と退出のメッセージを消すプラグインの代わり。サーバーの上に 1 つずつできる。 */
+object HiddenMessages : Listener {
+    @EventHandler
+    fun join(event: PlayerJoinEvent) = event.joinMessage(null)
+
+    @EventHandler
+    fun quit(event: PlayerQuitEvent) = event.quitMessage(null)
+}
 
 /**
  * 1 つの本物のクライアントが、Velocity の後ろの 2 台の Paper の間を移動する。
@@ -129,6 +143,41 @@ class NetworkTest {
             assertNotNull(Bukkit.getEntity(pig), "the pig on res")
         }
         assertThrows<IllegalArgumentException> { res.http("api") }
+    }
+
+    @Test
+    @Order(6)
+    @DisplayName("a plugin that hides the join and quit messages does not hide the move")
+    suspend fun `hidden messages`(network: NetworkArena) {
+        val alice = network.alice
+        val main = network.server.backend("main")
+        network.server.backends.forEach { server ->
+            server.run { Bukkit.getPluginManager().registerEvents(HiddenMessages, Bukkit.getPluginManager().getPlugin("FukurouAgent")!!) }
+        }
+        try {
+            alice.switchTo("main")
+            assertSame(main, alice.currentServer)
+            main.assertNoLog(Regex("Alice joined the game"))
+            alice.switchTo("res")
+            main.assertNoLog(Regex("Alice left the game"))
+        } finally {
+            network.server.backends.forEach { server -> server.run { HandlerList.unregisterAll(HiddenMessages) } }
+        }
+    }
+
+    @Test
+    @Order(7)
+    @DisplayName("a test may end while a transfer is still running")
+    suspend fun `unfinished transfer`(network: NetworkArena) {
+        network.server.backend("res").connect("Alice", "main")
+    }
+
+    @Test
+    @Order(8)
+    @DisplayName("the test after an unfinished transfer starts on the first server")
+    suspend fun `after an unfinished transfer`(network: NetworkArena) {
+        assertSame(network.server.backend("res"), network.alice.currentServer)
+        assertTrue(abs(network.alice.state().location.z + 8.5) < 0.5, "Alice is at ${network.alice.state().location}")
     }
 
     /** プラグインと同じように、BungeeCord チャンネルでプロキシに転送を頼む。 */

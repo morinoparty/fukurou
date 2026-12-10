@@ -67,6 +67,11 @@ tasks.test {
     systemProperty("fukurou.schemaDir", rootDir.resolve("../schema").absolutePath)
     // スキーマや fixture だけを変えたときもテストをやり直す
     inputs.dir(rootDir.resolve("../schema")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("resultSchema")
+    // 偽のクライアントと X の道具（NetworkInstanceTest）。子プロセスは JVM の PATH から探すので、起動する前に足しておく
+    val fakeClient = projectDir.resolve("src/test/fake-client")
+    inputs.dir(fakeClient).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("fakeClient")
+    environment("PATH", "$fakeClient:${System.getenv("PATH")}")
+    environment("FUKUROU_FAKE_CLIENT", temporaryDir.resolve("fake-client").absolutePath)
     inputs.dir(rootDir.resolve("../ui/fixtures/artifacts")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("uiFixtures")
 }
 

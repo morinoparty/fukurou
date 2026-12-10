@@ -1,0 +1,3 @@
+#!/bin/sh
+# 偽の Xvfb。止められるまで何もしない。
+exec sleep 600

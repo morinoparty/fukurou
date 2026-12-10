@@ -2,6 +2,7 @@ package party.morino.fukurou.engine.session
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.isDirectory
@@ -40,11 +41,16 @@ internal class SessionDirs(val workDir: Path, val runId: String) {
     /** プレイヤーのクライアントの起動のログ。 */
     fun launchLog(player: String): Path = logsDir.resolve("$player-launch.log")
 
-    /** サーバーのディレクトリを空にする（前のセッションのワールドを残さない）。 */
+    /**
+     * サーバーのディレクトリを空にする（前のセッションのワールドを残さない）。
+     *
+     * RCON のパスワード・エージェントのトークン・転送の秘密を置くので、ほかのユーザーには読ませない。
+     */
     @OptIn(ExperimentalPathApi::class)
     fun wipeServerDir() {
         if (serverDir.isDirectory()) serverDir.deleteRecursively()
-        Files.createDirectories(serverDir)
+        Files.createDirectories(root)
+        Files.createDirectory(serverDir, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
     }
 
     /** run の作業ディレクトリを消す（keepWork でなければ close のときに呼ぶ）。 */

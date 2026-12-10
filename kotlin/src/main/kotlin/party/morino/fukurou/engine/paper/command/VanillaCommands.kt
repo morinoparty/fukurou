@@ -69,11 +69,15 @@ internal object VanillaCommands {
     fun issuedCommand(player: String, commandWithoutSlash: String): Regex =
         Regex("${Regex.escape(player)} issued server command: /${Regex.escape(commandWithoutSlash)}")
 
-    /** サーバーログでこのプレイヤーの参加を示す行。名前の一部が一致する別のプレイヤーと取り違えないよう \b を付ける。 */
-    fun joined(player: String): Regex = Regex("\\b${Regex.escape(player)} joined the game")
+    /**
+     * サーバーログでこのプレイヤーの参加を示す行。名前の一部が一致する別のプレイヤーと取り違えないよう \b を付ける。
+     *
+     * "joined the game" / "left the game" はプラグインが消したり書き換えたりできるので、接続の行を見る。
+     */
+    fun joined(player: String): Regex = Regex("\\b${Regex.escape(player)}\\[.*] logged in with entity id ")
 
     /** サーバーログでこのプレイヤーの退出を示す行。 */
-    fun left(player: String): Regex = Regex("\\b${Regex.escape(player)} left the game")
+    fun left(player: String): Regex = Regex("\\b${Regex.escape(player)} lost connection: ")
 
     /** from と to を角とする正方形（ブロックの x, z）のチャンクを読み込んだままにする。既に指定済みという応答は失敗と判定されない。 */
     fun forceLoad(from: Int, to: Int): CommandCall = CommandCall("forceload add $from $from $to $to")

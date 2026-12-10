@@ -753,19 +753,42 @@ internal class ServerInstance private constructor(
         }
         for (player in joined.toList()) {
             checkNotInterrupted()
-            val reason = dirty[player.name] ?: player.deathReason() ?: player.returnToEntry() ?: continue
-            harness.info("${player.name}: relaunching the client ($reason)")
-            try {
-                player.relaunch()
-            } catch (error: Throwable) {
-                if (error is CancellationException || isShuttingDown()) throw error
-                val reasonText = "client relaunch failed: ${player.name}"
-                val message = "$reasonText: ${StatusMapper.messageOf(error)}"
-                harness.error(message, error)
-                recorder.runFailed(RunFailurePhase.CLIENT_JOIN, message)
-                abort(reasonText)
-                throw FukurouException(message, error)
+            val reason = dirty[player.name] ?: player.deathReason() ?: try {
+                player.returnToEntry()
+            } catch (error: ServerUnavailableException) {
+                if (isShuttingDown()) throw error
+                recordRunFailure(RunFailure(RunFailurePhase.SERVER, "$DIED_BETWEEN_TESTS: ${error.message}"))
+                abort(DIED_BETWEEN_TESTS)
+                throw error
             }
+            if (reason != null) relaunchOrAbort(player, reason) { player.relaunch() }
+        }
+    }
+
+    /** クライアントを起動し直す。失敗は run の失敗として記録し、以後のテストを走らせない。 */
+    private suspend fun relaunchOrAbort(player: PlayerSession, reason: String, relaunch: suspend () -> Unit) {
+        harness.info("${player.name}: relaunching the client ($reason)")
+        try {
+            relaunch()
+        } catch (error: Throwable) {
+            if (error is CancellationException || isShuttingDown()) throw error
+            val reasonText = "client relaunch failed: ${player.name}"
+            val message = "$reasonText: ${StatusMapper.messageOf(error)}"
+            recordRunFailure(RunFailure(RunFailurePhase.CLIENT_JOIN, message), error)
+            abort(reasonText)
+            throw FukurouException(message, error)
+        }
+    }
+
+    /**
+     * run の失敗を記録する。後ろのサーバーのプロセスが終わっていれば、そのサーバーの result.json にも残す
+     * （残さないと、落ちたサーバーの run だけを見たときに passed に見える）。セッションを閉じる前に呼ぶ。
+     */
+    private fun recordRunFailure(failure: RunFailure, error: Throwable? = null) {
+        harness.error(failure.message, error)
+        recorder.runFailed(failure.phase, failure.message)
+        for (backend in backends) {
+            if (backend.boot?.process?.exitCode != null) backend.recorder.runFailed(RunFailurePhase.SERVER, failure.message)
         }
     }
 
@@ -823,13 +846,20 @@ internal class ServerInstance private constructor(
     /**
      * 隔離の設定に従ってテストの前のリセットを行う。Reset 以外では何もしない。
      *
+     * 前のテストが始めた移動（待たずに終わったもの）やキックで、リセットの途中にプレイヤーが居なくなることがある。
+     * このテストの失敗にしないよう、起動し直してからもう一度だけリセットする。
+     *
      * @throws FukurouException リセットのコマンドが失敗した（テストは error / reset）
      * @throws ServerUnavailableException サーバーが応答しない
      */
     suspend fun resetBeforeTest(run: TestRun) {
         val reset = definition.isolation as? Isolation.Reset ?: return
         val info = try {
-            Resetter.reset(this, reset)
+            val first = Resetter.reset(this, reset)
+            // prepareTest が理由のあるプレイヤーを起動し直しているので、ここで dirty なのはリセットで見つからなかった人だけ
+            val gone = joined.filter { it.name in dirty || !it.isAtEntry() }
+            gone.forEach { relaunchOrAbort(it, dirty[it.name] ?: MOVED_DURING_RESET) { relaunchDuringTest(it) } }
+            if (gone.isEmpty()) first else Resetter.reset(this, reset)
         } catch (error: ServerUnavailableException) {
             recorder.resetFinished(run.testId, ResetInfo(error = error.message))
             serverDied(error)
@@ -893,8 +923,7 @@ internal class ServerInstance private constructor(
                 ?: StatusMapper.runFailure(error, run.testId)
                 ?: if (boot != null && !isServerAlive) RunFailure(RunFailurePhase.SERVER, "$reason: server exited during the test") else null
             if (died != null && deadReason == null && !isShuttingDown()) {
-                harness.error(died.message)
-                recorder.runFailed(died.phase, died.message)
+                recordRunFailure(died)
                 // 残ったクライアントと Xvfb（死んでいなければサーバーも）を止め、メモリ予算に戻す
                 abort(reason)
             }
@@ -1131,6 +1160,12 @@ internal class ServerInstance private constructor(
 
         /** プラグインの有効化を待つ時間。起動完了の時点で有効化は終わっているはず。 */
         val PLUGIN_CHECK_TIMEOUT: Duration = 15.seconds
+
+        /** テストとテストの間にサーバーが終わったときの、以後のテストの skipReason。 */
+        const val DIED_BETWEEN_TESTS: String = "server died between tests"
+
+        /** リセットの間に入口から移動したプレイヤーを起動し直す理由。 */
+        const val MOVED_DURING_RESET: String = "the player left the first server during the reset"
 
         /** dirty の理由: passed で終わらなかったテストで入力を受けた。 */
         const val DIRTY_INPUT_REASON: String = "the previous test left keys pressed or a screen open"

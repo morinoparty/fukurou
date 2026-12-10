@@ -13,7 +13,7 @@ import kotlin.io.path.relativeTo
 /** Minecraft のコマンドの文字列は engine/paper にだけ置く（§2、D3）。他の種類を足してもエンジンを書き換えずに済むように。 */
 class EngineHasNoPaperStringsTest {
     /** エンジンに現れてはいけない Paper / バニラの文字列。 */
-    private val needles = listOf("tellraw", "tp ", "gamemode ", "joined the game")
+    private val needles = listOf("tellraw", "tp ", "gamemode ", "joined the game", "logged in with entity id", "lost connection")
 
     @Test
     @DisplayName("Engine classes outside engine/paper contain no Paper command strings")

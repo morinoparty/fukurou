@@ -23,10 +23,10 @@ public interface ServerPlatform {
     /** ポートの取り合いで起動に失敗したことを示す行（Paper: "FAILED TO BIND TO PORT"）。null なら再試行しない。 */
     public val portConflictPattern: Regex? get() = null
 
-    /** サーバーログでこのプレイヤーの参加を示す行（Paper: \b<name> joined the game）。 */
+    /** サーバーログでこのプレイヤーの参加を示す行（Paper: \b<name>[<address>] logged in with entity id）。 */
     public fun joinedPattern(player: String): Regex
 
-    /** サーバーログでこのプレイヤーの退出を示す行（Paper: <name> left the game）。 */
+    /** サーバーログでこのプレイヤーの退出を示す行（Paper: \b<name> lost connection）。 */
     public fun leftPattern(player: String): Regex
 
     /** サーバーに必要な Java の major 番号。null なら Mojang がその Minecraft の版に示す値を使う。 */

@@ -1,0 +1,25 @@
+#!/bin/sh
+# 偽の xdotool。"/server <label>" の入力で、そのディスプレイのプレイヤーを移す。
+# on-switch があれば、移す代わりに 1 回だけそれを実行する（移動の途中の死亡を作る）。
+state=$FUKUROU_FAKE_CLIENT
+case "$1" in
+  search | getwindowfocus) echo 42 ;;
+  type)
+    for text; do :; done
+    case "$text" in
+      "/server "*)
+        name=$(cat "$state/on$DISPLAY")
+        if [ -e "$state/on-switch" ]; then
+          mv "$state/on-switch" "$state/on-switch.done"
+          . "$state/on-switch.done"
+          exit 0
+        fi
+        from=$(cat "$state/at-$name")
+        to=${text#/server }
+        echo "$name left" >> "$(cat "$state/dir-$from")/in"
+        echo "$to" > "$state/at-$name"
+        echo "$name joined" >> "$(cat "$state/dir-$to")/in"
+        ;;
+    esac
+    ;;
+esac

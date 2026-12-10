@@ -41,6 +41,7 @@ import party.morino.fukurou.error.ClientDiedException
 import party.morino.fukurou.error.FukurouException
 import party.morino.fukurou.error.HarnessTimeoutException
 import party.morino.fukurou.error.InputException
+import party.morino.fukurou.error.ServerUnavailableException
 import party.morino.fukurou.error.UnsupportedCapabilityException
 import party.morino.fukurou.log.LogMark
 import party.morino.fukurou.log.LogMatch
@@ -253,13 +254,15 @@ internal class PlayerSession(
     }
 
     /** /server <label> を送り、移動が終わるまで待つ（switch_server）。 */
-    override suspend fun switchTo(label: String, timeout: Duration) {
-        val target = server.backend(label)
-        inputStep("switch_server", label) { run ->
+    override suspend fun switchTo(label: String, timeout: Duration): Unit = switchTo(server.backend(label), timeout, server::checkLiveness)
+
+    /** switchTo の本体。liveness は移動を待つ間に確かめる生存。 */
+    private suspend fun switchTo(target: ServerInstance, timeout: Duration, liveness: () -> Unit) {
+        inputStep("switch_server", target.shortLabel) { run ->
             if (isOnlyOn(target)) return@inputStep
             // プロキシのコマンドはバックエンドのログに出ないので、sendCommand ではなく移動そのものを待つ
-            typeChat(run, "/server $label")
-            awaitArrival(target, timeout)
+            typeChat(run, "/server ${target.shortLabel}")
+            awaitArrival(target, timeout, liveness)
         }
     }
 
@@ -273,9 +276,12 @@ internal class PlayerSession(
     /** target だけがプレイヤーを参加中と見なしているか。 */
     private fun isOnlyOn(target: ServerInstance): Boolean = PlayerLocator.settled(server.playable) { it.hasPlayer(name) } === target
 
+    /** テストの前に居るべき場所（入口のサーバー）に居るか。1 台だけなら常に true。 */
+    fun isAtEntry(): Boolean = server.backends.isEmpty() || isOnlyOn(server.entry)
+
     /** target に着くまで待つ。時間切れは AssertionError（プラグインが移さなかった、など）。 */
-    private suspend fun awaitArrival(target: ServerInstance, timeout: Duration) {
-        waitFor(timeout, { isOnlyOn(target) }) {
+    private suspend fun awaitArrival(target: ServerInstance, timeout: Duration, liveness: () -> Unit = server::checkLiveness) {
+        waitFor(timeout, { isOnlyOn(target) }, liveness) {
             AssertionError("$name did not reach ${target.shortLabel} within $timeout; $name is on ${currentServer.shortLabel}")
         }
         awaitClientLoaded()
@@ -284,12 +290,17 @@ internal class PlayerSession(
     /** 参加の行はクライアントの読み込み画面より先に出る。その間の入力は失われるので、画面が閉じるまで待つ。 */
     private suspend fun awaitClientLoaded() = delay(CLIENT_LOAD)
 
-    /** 条件が成り立つまで、サーバーとクライアントの生存を確かめながら待つ。 */
-    private suspend fun waitFor(timeout: Duration, condition: () -> Boolean, failure: () -> Throwable) {
+    /** 条件が成り立つまで、サーバーとクライアントの生存（liveness）を確かめながら待つ。 */
+    private suspend fun waitFor(
+        timeout: Duration,
+        condition: () -> Boolean,
+        liveness: () -> Unit = server::checkLiveness,
+        failure: () -> Throwable,
+    ) {
         val deadline = TimeSource.Monotonic.markNow() + timeout
         while (!runInterruptible(Dispatchers.IO) { condition() }) {
             if (deadline.hasPassedNow()) throw failure()
-            server.checkLiveness()
+            liveness()
             delay(LOCATION_POLL)
         }
     }
@@ -322,15 +333,23 @@ internal class PlayerSession(
      * テストの前に入口のサーバーへ戻す（テストの外なので harness.log にだけ残る）。
      *
      * @return 戻れず、クライアントを起動し直すべき理由。入口に居れば null
+     * @throws ServerUnavailableException サーバーが終わっている（起動し直しても戻れない）
      */
     suspend fun returnToEntry(): String? {
-        if (server.backends.isEmpty() || isOnlyOn(server.entry)) return null
+        if (isAtEntry()) return null
         return try {
-            switchTo(server.entry.shortLabel, RETURN_TIMEOUT)
+            // ほかのプレイヤーのクライアントの死亡は、その人の番に扱う
+            switchTo(server.entry, RETURN_TIMEOUT) {
+                server.checkServersAlive()
+                checkAlive()
+            }
             null
+        } catch (error: ServerUnavailableException) {
+            throw error
         } catch (error: AssertionError) {
             error.message
-        } catch (error: InputException) {
+        } catch (error: FukurouException) {
+            // クライアントの死亡、入力の失敗、ウィンドウが見つからない、など
             error.message
         }
     }

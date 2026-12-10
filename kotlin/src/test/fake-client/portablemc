@@ -1,0 +1,18 @@
+#!/bin/sh
+# 偽の Minecraft クライアント。起動すると res に参加し、TERM で今居るサーバーから抜ける（NetworkInstanceTest）。
+# 参加と退出は、偽のサーバーがログに写すファイル（<サーバーのディレクトリ>/in）に書く。
+state=$FUKUROU_FAKE_CLIENT
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry) exit 0 ;;
+    --username) name=$2 ;;
+  esac
+  shift
+done
+echo $$ > "$state/pid-$name"
+echo "$name" > "$state/on$DISPLAY"
+echo "$name" >> "$state/starts"
+echo res > "$state/at-$name"
+trap 'echo "$name left" >> "$(cat "$state/dir-$(cat "$state/at-$name")")/in"; exit 0' TERM
+echo "$name joined" >> "$(cat "$state/dir-res")/in"
+while :; do sleep 0.1; done

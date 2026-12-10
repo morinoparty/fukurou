@@ -388,7 +388,8 @@ failover-on-unexpected-server-disconnect = false
 | `LeaseRegistry` | 古い run ディレクトリの片付けで残す id に、バックエンドの run id を含める。 |
 | 記録係（`RunRecorder`） | 変更なし。バックエンドごとに 1 つ作る。テスト 0 件の run は今も `passed` になる。 |
 
-**居場所の決め方**: `ServerPlatform` に `leftPattern(player): Regex`（Paper は `<name> left the game`。文字列は `engine/paper` だけに置く）を足す。
+**居場所の決め方**: `ServerPlatform` に `leftPattern(player): Regex`（Paper は `<name> lost connection`。文字列は `engine/paper` だけに置く）を足す。
+参加は `<name>[<address>] logged in with entity id` で見る。`joined the game` と `left the game` は、プラグインが消したり書き換えたりできるので使わない。
 バックエンドごとにセッションの開始からのログを見て、その名前の最後の参加・退出の行が「参加」なら、そこに居ると数える。
 
 - ちょうど 1 台ならそこが `currentServer`。移動の途中（0 台か 2 台）では、最後に確定した場所を返す。

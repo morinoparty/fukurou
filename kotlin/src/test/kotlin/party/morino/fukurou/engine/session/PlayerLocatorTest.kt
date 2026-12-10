@@ -9,8 +9,8 @@ import org.junit.jupiter.api.Test
 import party.morino.fukurou.engine.paper.command.VanillaCommands
 
 class PlayerLocatorTest {
-    private val joined = "[19:41:34 INFO]: Alice joined the game\n"
-    private val left = "[19:41:43 INFO]: Alice lost connection: Disconnected\n[19:41:43 INFO]: Alice left the game\n"
+    private val joined = "[19:41:34 INFO]: Alice[/127.0.0.1:42276] logged in with entity id 49 at ([minecraft:overworld]-6.5, -60.0, 8.5)\n"
+    private val left = "[19:41:43 INFO]: Alice lost connection: Disconnected\n"
 
     private fun onServer(log: String, player: String = "Alice"): Boolean =
         PlayerLocator.isPresent(log, VanillaCommands.joined(player), VanillaCommands.left(player))
@@ -27,7 +27,7 @@ class PlayerLocatorTest {
         assertFalse(onServer(joined + left))
         assertTrue(onServer(joined + left + joined))
         assertFalse(onServer(joined, player = "Ali"))
-        assertTrue(onServer(joined + "[19:41:50 INFO]: Bob left the game\n"))
+        assertTrue(onServer(joined + "[19:41:50 INFO]: Bob lost connection: Disconnected\n"))
     }
 
     @Test
