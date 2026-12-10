@@ -2,7 +2,10 @@ package party.morino.fukurou.http
 
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * HTTP の応答。
@@ -23,12 +26,26 @@ public class HttpReply internal constructor(
     /** 本文を JSON として読む。JSON でなければ AssertionError。 */
     public fun json(): JsonElement =
         try {
-            Json.parseToJsonElement(text)
+            Json.parseToJsonElement(text).also(::requireStrict)
         } catch (error: SerializationException) {
             throw AssertionError("the response (HTTP $status) is not JSON: ${text.take(BODY_PREVIEW)}", error)
         }
 
+    /** parseToJsonElement は引用符の無い単語（HTML や OK）も値として読むので、JSON の値でなければ SerializationException。 */
+    private fun requireStrict(element: JsonElement) {
+        when (element) {
+            is JsonObject -> element.values.forEach(::requireStrict)
+            is JsonArray -> element.forEach(::requireStrict)
+            is JsonPrimitive -> if (!element.isString && !BARE_VALUE.matches(element.content)) {
+                throw SerializationException("unexpected token: ${element.content}")
+            }
+        }
+    }
+
     private companion object {
+        /** 引用符なしで書ける JSON の値。 */
+        private val BARE_VALUE = Regex("""true|false|null|-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?""")
+
         /** 例外のメッセージに載せる本文の文字数。 */
         private const val BODY_PREVIEW = 200
     }

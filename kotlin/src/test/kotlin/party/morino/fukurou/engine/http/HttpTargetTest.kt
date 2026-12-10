@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import party.morino.fukurou.http.HttpReply
 import party.morino.fukurou.engine.process.FreePort
 import party.morino.fukurou.engine.step.StepScope
 import party.morino.fukurou.engine.test.StepHost
@@ -178,6 +180,13 @@ class HttpTargetTest {
         val reply = inTest { target().get("/html") }
         val error = assertThrows<AssertionError> { reply.json() }
         assertTrue("502" in error.message!! && "<html>bad gateway" in error.message!!, error.message)
+        // 引用符の無い 1 語は kotlinx.serialization が値として読む
+        for (body in listOf("OK", "<html>x</html>", "", "01", "[1, OK]", """{"a": OK}""")) {
+            assertThrows<AssertionError>(body) { HttpReply(200, emptyMap(), body).json() }
+        }
+        for (body in listOf("\"OK\"", "true", "null", "-1.5e+3", "{}", """{"a": [0, "x", {"b": false}]}""")) {
+            assertEquals(Json.parseToJsonElement(body), HttpReply(200, emptyMap(), body).json())
+        }
     }
 
     @Test
