@@ -264,7 +264,7 @@ internal class AgentAccess(
         "auth", "bad_request", "not_found" -> AgentRequestException(error.type, "$op: ${error.remoteMessage}")
         "task_failed" ->
             if (op == OP_RUN) blockFailure(error) else ServerTaskException(task ?: op, error.exception, error.remoteMessage, error.stackTrace)
-        "timeout" -> HarnessTimeoutException("the server did not run $op in time: ${error.remoteMessage}")
+        "timeout" -> HarnessTimeoutException("$op timed out on the server: ${error.remoteMessage}")
         else -> FukurouException("the fukurou agent failed on $op: ${error.type}: ${error.remoteMessage}", error)
     }
 

@@ -86,6 +86,8 @@ internal class PaperPlatform(
         val command = listOf(
             request.serverJava.toString(),
             "-Xmx${request.serverHeap}",
+            // server.run { } の中の Kotlin の assert() を有効にする（有効かどうかは kotlin パッケージのクラスで決まる）
+            "-ea:kotlin...",
             // cwd はサーバーのディレクトリになるので、相対パスが紛れても壊れないよう絶対パスで渡す
             "-DbundlerRepoDir=${bundlerDir.toAbsolutePath()}",
             // 古いビルドを使うと更新を促すために起動を 20 秒止めるため、それを抑止する

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import party.morino.fukurou.e2e.companion.FukurouE2eCompanionPlugin
+import party.morino.fukurou.error.HarnessTimeoutException
 import party.morino.fukurou.error.ServerAssertionError
 import party.morino.fukurou.error.ServerTaskException
 import party.morino.fukurou.eventually
@@ -28,6 +29,7 @@ import kotlin.time.Duration.Companion.seconds
 object InlineState {
     var retries: Int = 0
     var calls: Int = 0
+    var slowDone: Boolean = false
 }
 
 /** ブロックから返す値。 */
@@ -102,6 +104,27 @@ class InlineCodeTest {
         }
         assertEquals(3, reached)
         assertEquals(0, InlineState.retries, "the test JVM has its own InlineState")
+    }
+
+    @Test
+    @DisplayName("Kotlin's assert() is enabled on the server")
+    suspend fun kotlinAssert(server: GameServer) {
+        val sum = 1 + 1
+        val error = thrown<ServerAssertionError> { server.run { assert(sum == 3) { "sum is $sum" } } }
+        assertEquals("sum is 2", error.message)
+    }
+
+    @Test
+    @DisplayName("a block that is still running after its timeout says so")
+    suspend fun timeout(server: GameServer) {
+        val error = thrown<HarnessTimeoutException> {
+            server.run(300.milliseconds) {
+                Thread.sleep(1_000)
+                InlineState.slowDone = true
+            }
+        }
+        assertTrue("still running on the main thread after 300 ms" in error.message.orEmpty(), error.message)
+        assertTrue(server.run { InlineState.slowDone })
     }
 
     @Test

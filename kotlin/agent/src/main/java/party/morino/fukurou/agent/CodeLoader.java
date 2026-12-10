@@ -23,6 +23,8 @@ final class CodeLoader extends URLClassLoader {
     CodeLoader(List<String> classpath, List<ClassLoader> plugins, ClassLoader server) {
         super("fukurou-run", urls(classpath), server);
         this.plugins = plugins;
+        // Gradle のテストの JVM と同じく、テストのクラスの assert を有効にする
+        setDefaultAssertionStatus(true);
     }
 
     @Override
