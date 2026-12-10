@@ -123,9 +123,9 @@ class NetworkInstanceTest {
     }
 
     /** label ごとに run id を変える（run id は JVM の中で使い回せない）。 */
-    private fun network(label: String) = fukurou.server(Proxy()) {
+    private fun network(label: String, isolation: Isolation = Isolation.None) = fukurou.server(Proxy()) {
         this.label = label
-        isolation = Isolation.None
+        this.isolation = isolation
         startTimeout = 30.seconds
         backend("res")
         backend("main")
@@ -178,6 +178,24 @@ class NetworkInstanceTest {
             assertTrue(recorded.getValue("tests").jsonArray.isEmpty())
             assertEquals("fake", recorded.getValue("minecraft").jsonObject.string("server"))
         }
+    }
+
+    @Test
+    @DisplayName("a fresh server restarts every server of the network in the same order")
+    fun freshServer() = runBlocking {
+        val (proxy, res, main) = listOf("proxy-26.3-net-d", "fake-26.3-net-d-res", "fake-26.3-net-d-main")
+        val starts = listOf("start $res", "start $main", "start $proxy")
+        val stops = listOf("stop $proxy", "stop $res", "stop $main")
+        val server = network("net-d", Isolation.FreshServer).start()
+        server.test("first") {}
+        val secret = requests.getValue(proxy).forwarding!!.secret
+        server.test("second") { backend("main").command("say hi") }
+        assertEquals(starts + stops + starts, events)
+        // 2 回目のプロキシは、起動し直したサーバーの接続先と新しい秘密を受け取る
+        assertEquals(server.backends.map { it.joinAddress.port }, requests.getValue(proxy).backends.map { it.port })
+        assertFalse(secret == requests.getValue(proxy).forwarding!!.secret)
+        server.stop()
+        assertEquals(listOf(2, 2, 2), listOf(proxy, res, main).map { result(it).getValue("sessions").jsonArray.size })
     }
 
     @Test

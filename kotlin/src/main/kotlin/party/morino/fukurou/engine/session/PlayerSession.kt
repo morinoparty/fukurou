@@ -945,7 +945,7 @@ internal class PlayerSession(
         /** 居場所を確かめる間隔。 */
         private val LOCATION_POLL: Duration = 250.milliseconds
 
-        /** 参加の行からクライアントの読み込み画面が閉じるまでの待ち。バニラのサーバーが読み込みを待つ上限（60 tick）と同じ。 */
+        /** 参加の行からクライアントの読み込み画面が閉じるまでの待ち。待たないと /server の文字が欠けた（26.3 の本物のクライアントで確認）。 */
         private val CLIENT_LOAD: Duration = 3.seconds
 
         /** クライアントを止めてから、サーバーが退出をログに書くまでの待ちの上限。 */

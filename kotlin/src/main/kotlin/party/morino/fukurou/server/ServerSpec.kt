@@ -8,6 +8,16 @@ import java.nio.file.Path
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
+/** バックエンドごとには決められない項目（名前 → 値）。 */
+private val NETWORK_WIDE: Map<String, (ServerSpec) -> Any> = linkedMapOf(
+    "label" to { it.label },
+    "isolation" to { it.isolation },
+    "testTimeout" to { it.testTimeout },
+    "joinTimeout" to { it.joinTimeout },
+    "installTimeout" to { it.installTimeout },
+    "clientHeap" to { it.clientHeap },
+)
+
 /**
  * 起動前にだけ触れる設定。種類に共通の項目だけを持つ（server.properties のような種類固有の設定は ServerType の値に置く）。
  *
@@ -39,24 +49,14 @@ public class ServerSpec internal constructor(public val type: ServerType) {
     /** クライアントの -Xmx。 */
     public var clientHeap: String = "1536M"
 
+    /** プロキシの後ろのサーバー（短い label → 設定、宣言順）。 */
+    internal val backends: MutableMap<String, ServerSpec> = linkedMapOf()
+
     /** 宣言したプラグイン（宣言順）。 */
     internal val pluginSet: PluginSetBuilder = PluginSetBuilder()
 
     /** --server-files と同じく最初にコピーするディレクトリ（宣言順）。 */
     internal val serverFileDirectories: MutableList<Path> = mutableListOf()
-
-    /** プロキシの後ろのサーバー（短い label → 設定、宣言順）。 */
-    internal val backends: MutableMap<String, ServerSpec> = linkedMapOf()
-
-    /** プラグインを宣言する。 */
-    public fun plugins(block: PluginSetBuilder.() -> Unit) {
-        pluginSet.block()
-    }
-
-    /** サーバーのディレクトリへ最初にコピーするファイル（--server-files と同じ）。 */
-    public fun serverFiles(directory: Path) {
-        serverFileDirectories.add(directory)
-    }
 
     /**
      * プロキシ（Velocity）の後ろのサーバーを宣言する。最初に宣言したものが入口（最初に参加するサーバー）になる。
@@ -80,15 +80,13 @@ public class ServerSpec internal constructor(public val type: ServerType) {
         backends[label] = spec
     }
 
-    private companion object {
-        /** バックエンドごとには決められない項目（名前 → 値）。 */
-        val NETWORK_WIDE: Map<String, (ServerSpec) -> Any> = linkedMapOf(
-            "label" to { it.label },
-            "isolation" to { it.isolation },
-            "testTimeout" to { it.testTimeout },
-            "joinTimeout" to { it.joinTimeout },
-            "installTimeout" to { it.installTimeout },
-            "clientHeap" to { it.clientHeap },
-        )
+    /** プラグインを宣言する。 */
+    public fun plugins(block: PluginSetBuilder.() -> Unit) {
+        pluginSet.block()
+    }
+
+    /** サーバーのディレクトリへ最初にコピーするファイル（--server-files と同じ）。 */
+    public fun serverFiles(directory: Path) {
+        serverFileDirectories.add(directory)
     }
 }

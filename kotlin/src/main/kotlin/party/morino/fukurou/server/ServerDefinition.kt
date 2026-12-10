@@ -45,6 +45,17 @@ public class ServerDefinition internal constructor(
     /** テスト 1 件の期限。 */
     internal val testTimeout: Duration = spec.testTimeout
 
+    /**
+     * プロキシの後ろのサーバー（短い label → 定義、宣言順）。プレイヤーはプロキシが持つので宣言しない。
+     * 隔離とテストの期限はネットワーク全体のものを写す（バックエンドの result.json の suite に載る）。
+     */
+    internal val backends: Map<String, ServerDefinition> = spec.backends.mapValues { (short, backend) ->
+        backend.label = "$label-$short"
+        backend.isolation = isolation
+        backend.testTimeout = testTimeout
+        ServerDefinition(fukurou, backend, emptyList())
+    }
+
     /** サーバーの -Xmx。 */
     internal val serverHeap: String = spec.serverHeap
 
@@ -56,17 +67,6 @@ public class ServerDefinition internal constructor(
 
     /** 最初にコピーするディレクトリ。 */
     internal val serverFiles: List<Path> = spec.serverFileDirectories.toList()
-
-    /**
-     * プロキシの後ろのサーバー（短い label → 定義、宣言順）。プレイヤーはプロキシが持つので宣言しない。
-     * 隔離とテストの期限はネットワーク全体のものを写す（バックエンドの result.json の suite に載る）。
-     */
-    internal val backends: Map<String, ServerDefinition> = spec.backends.mapValues { (short, backend) ->
-        backend.label = "$label-$short"
-        backend.isolation = isolation
-        backend.testTimeout = testTimeout
-        ServerDefinition(fukurou, backend, emptyList())
-    }
 
     init {
         // label は run id とディレクトリ名に使うので、build_manifest の規則に合わない値は起動前に弾く
