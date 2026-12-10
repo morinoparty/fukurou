@@ -14,7 +14,8 @@ class ClientLaunchCommandTest {
 
     private val base = listOf(
         "/w/tools/portablemc-5.0.4/portablemc", "--output", "machine", "--main-dir", "/w/cache/minecraft",
-        "start", "26.3", "--mc-dir", "/w/servers/r/clients/Alice", "--jvm-arg=-Xms512M,-Xmx1536M",
+        "start", "26.3", "--mc-dir", "/w/servers/r/clients/Alice",
+        "--jvm-arg=-Xms512M,-Xmx1536M,-Drenderpearl.vulkan.allowcpudevice=true",
         "--resolution", "1280x720", "--username", "Alice",
     )
 
