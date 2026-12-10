@@ -17,6 +17,8 @@ import kotlin.time.TimeSource
 /**
  * クライアントを起動し、サーバーログに参加の行が出るまで待つ。
  *
+ * プロキシのネットワークでは、プロキシへ接続し、入口のサーバーのログで参加を確かめる。
+ *
  * 同時に起動すると CPU を取り合って読み込みが大幅に遅くなるので、JVM 全体で 1 台ずつ起動する（サーバーをまたいでも）。
  */
 internal object JoinCoordinator {
@@ -41,16 +43,22 @@ internal object JoinCoordinator {
         GATE.withPermit {
             val name = player.name
             // 同じセッションでの再参加でも前回の参加の行に一致しないよう、起動前の位置から見る
-            val probe = LogWindow(server.serverLogFile).also { it.mark() }
+            val probe = LogWindow(server.entry.serverLogFile).also { it.mark() }
             // クライアント自身のログ。描画バックエンドを作れず止まった等を早めに見つける（起動で latest.log は作り直される）
             val clientLog = LogWindow(player.client.latestLog).also { it.mark() }
             server.log("$name: starting the client")
             player.launch(server.joinAddress)
-            val joined = server.platform.joinedPattern(name)
+            val joined = server.entry.platform.joinedPattern(name)
             val timeout = server.definition.joinTimeout
             val deadline = TimeSource.Monotonic.markNow() + timeout
             while (!joined.containsMatchIn(runInterruptible(Dispatchers.IO) { probe.read() })) {
-                if (deadline.hasPassedNow()) throw HarnessTimeoutException("$name did not join ${server.resultId} within ${timeout.inWholeSeconds} seconds")
+                if (deadline.hasPassedNow()) {
+                    // プロキシは知らない版のクライアントを、ログに何も残さずに切断する
+                    val hint = if (server.backends.isEmpty()) "" else {
+                        "; this ${server.type.id} build may not support Minecraft ${server.type.minecraftVersion} clients (its version is in harness.log)"
+                    }
+                    throw HarnessTimeoutException("$name did not join ${server.resultId} within ${timeout.inWholeSeconds} seconds$hint")
+                }
                 // 死んだクライアントは最後の行つきの ClientDiedException になる
                 player.client.checkAlive()
                 StartupFailureDetector.detect(runInterruptible(Dispatchers.IO) { clientLog.read() })?.let { reason ->
@@ -59,7 +67,7 @@ internal object JoinCoordinator {
                             "morinoparty/fukurou/setup installs it.",
                     )
                 }
-                server.checkServerAlive()
+                server.checkServersAlive()
                 delay(POLL)
             }
             server.log("$name joined")

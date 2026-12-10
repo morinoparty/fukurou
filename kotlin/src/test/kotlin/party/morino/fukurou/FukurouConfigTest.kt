@@ -76,7 +76,8 @@ class FukurouConfigTest {
         assertEquals("FUKUROU_MINECRAFT_VERSION", FukurouConfig.envName("fukurou.minecraftVersion"))
         assertEquals("FUKUROU_SELECTION_TESTS", FukurouConfig.envName("fukurou.selection.tests"))
         assertEquals("FUKUROU_UPDATE_BASELINES", FukurouConfig.envName("fukurou.updateBaselines"))
-        assertEquals(13, FukurouConfig.ENV_KEYS.size)
+        assertEquals("FUKUROU_VELOCITY_VERSION", FukurouConfig.envName("fukurou.velocityVersion"))
+        assertEquals(14, FukurouConfig.ENV_KEYS.size)
     }
 
     @Test

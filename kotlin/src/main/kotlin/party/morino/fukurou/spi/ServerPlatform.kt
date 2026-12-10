@@ -26,7 +26,13 @@ public interface ServerPlatform {
     /** サーバーログでこのプレイヤーの参加を示す行（Paper: \b<name> joined the game）。 */
     public fun joinedPattern(player: String): Regex
 
-    /** コマンド経路（Paper: RCON）。無い種類は null。 */
+    /** サーバーログでこのプレイヤーの退出を示す行（Paper: <name> left the game）。 */
+    public fun leftPattern(player: String): Regex
+
+    /** サーバーに必要な Java の major 番号。null なら Mojang がその Minecraft の版に示す値を使う。 */
+    public suspend fun requiredJava(): Int? = null
+
+    /** コマンド経路（Paper: RCON）。無い種類は null。エンジンはその種類を requestStop の後に待たず、すぐ TERM で止める。 */
     public fun openChannel(provisioned: Provisioned): CommandChannel?
 
     /** 応答のエラー判定。 */

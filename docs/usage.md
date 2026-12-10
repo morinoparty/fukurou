@@ -276,6 +276,7 @@ An empty value counts as unset. The resolved values are also written back into `
 | `fukurou.minecraftVersion` | `FUKUROU_MINECRAFT_VERSION` | the `defaultVersion` of `Paper.fromProperties` | Exact Minecraft version. Without it and without a `defaultVersion`, the server fails to start. |
 | `fukurou.paperChannel` | `FUKUROU_PAPER_CHANNEL` | the `defaultChannel` of `Paper.fromProperties` (`Stable`) | Least stable Paper channel: `stable`, `beta` or `alpha`. |
 | `fukurou.paperBuild` | `FUKUROU_PAPER_BUILD` | newest accepted | Pin a Paper build number. |
+| `fukurou.velocityVersion` | `FUKUROU_VELOCITY_VERSION` | newest accepted | Velocity version for `Velocity.fromProperties`, for example `4.3.1`. |
 | `fukurou.workDir` | `FUKUROU_WORK_DIR` | `.fukurou-work` | Tools (`tools/`), caches (`cache/`, including `cache/jdks/`) and the server and client directories (`servers/<run id>/`). Relative to the test JVM's working directory. |
 | `fukurou.outDir` | `FUKUROU_OUT_DIR` | `fukurou-out` | One `<run id>/` directory per server. |
 | `fukurou.serverJava` | `FUKUROU_SERVER_JAVA` | `auto` | Java for the server: `auto`, `current` or the path of a `java` executable. See [Server Java](#server-java). |
@@ -296,7 +297,7 @@ The JUnit side also reads `junit-platform.properties` (see the README) and these
 
 | Value | Behaviour |
 | --- | --- |
-| `auto` (default) | The required major version is the newer of Mojang's `javaVersion.majorVersion` for that release and the newest class file version among the plugin jars (class major − 44). fukurou uses, in order: the test JVM if its major version matches; `$JAVA_HOME_<N>_X64` (`_ARM64` on arm) if it points at a JDK, as on GitHub-hosted runners; a Temurin JDK in `<workDir>/cache/jdks/temurin-<N>/`, downloaded from the Adoptium API (checked against its SHA-256, under a cache lock) when missing. |
+| `auto` (default) | The required major version is the newer of Mojang's `javaVersion.majorVersion` for that release (for a Velocity proxy, the minimum PaperMC publishes for that Velocity version) and the newest class file version among the plugin jars (class major − 44). fukurou uses, in order: the test JVM if its major version matches; `$JAVA_HOME_<N>_X64` (`_ARM64` on arm) if it points at a JDK, as on GitHub-hosted runners; a Temurin JDK in `<workDir>/cache/jdks/temurin-<N>/`, downloaded from the Adoptium API (checked against its SHA-256, under a cache lock) when missing. |
 | `current` | The test JVM's `java`. If it is too old for the server or the plugins, the run fails with a `SetupException`. |
 | a path | That `java` executable (a bare name such as `java` is looked up on `PATH`). |
 
@@ -338,10 +339,11 @@ class StampArena : GameServerExtension() {
 | `installTimeout` | 900 s | Wait for the client installation. |
 | `joinTimeout` | 900 s | Wait for each player to join. |
 | `testTimeout` | 600 s | Soft deadline of one test. Override per test or class with `@GameTimeout`. |
-| `serverHeap` | `2G` | Server `-Xmx`. |
+| `serverHeap` | `2G` (proxies: `512M`) | Server `-Xmx`. |
 | `clientHeap` | `1536M` | Client `-Xmx`. |
 | `plugins { … }` | | `underTest(source)` (role `under-test`) and `dependency(source)` (role `dependency`), installed in declaration order. |
 | `serverFiles(dir)` | | Copy a directory into the server directory before it starts (for example `plugins/MyPlugin/config.yml`). |
+| `backend(label) { … }` | | Declare a server behind a proxy. See [Networks](#networks). |
 
 Plugin sources (`party.morino.fukurou.plugin.PluginSource`):
 
@@ -354,7 +356,7 @@ Plugin sources (`party.morino.fukurou.plugin.PluginSource`):
 
 ### Server types
 
-`Paper(version, channel = PaperChannel.Stable, build = null, properties = emptyMap(), agent = true)` is the only server type; `version` is a `String` such as `"1.21.11"` or a `MinecraftVersion`, and every other argument works with either (`Paper("1.21.11", agent = false)`). `Paper.fromProperties(config, defaultVersion = null, defaultChannel = PaperChannel.Stable)` reads `fukurou.minecraftVersion`, `fukurou.paperChannel` and `fukurou.paperBuild`. Adjust the result with `copy`:
+`Paper(version, channel = PaperChannel.Stable, build = null, properties = emptyMap(), agent = true)` starts one Paper server; `Velocity` puts several of them behind a proxy (see [Networks](#networks)). `version` is a `String` such as `"1.21.11"` or a `MinecraftVersion`, and every other argument works with either (`Paper("1.21.11", agent = false)`). `Paper.fromProperties(config, defaultVersion = null, defaultChannel = PaperChannel.Stable)` reads `fukurou.minecraftVersion`, `fukurou.paperChannel` and `fukurou.paperBuild`. Adjust the result with `copy`:
 
 ```kotlin
 override fun type(config: FukurouConfig): ServerType =
@@ -364,6 +366,51 @@ override fun type(config: FukurouConfig): ServerType =
 ```
 
 fukurou's `server.properties` defaults are a flat world (ground at y = -61), peaceful difficulty without monsters, offline mode, no whitelist and a view distance of 4; the ports, RCON and `max-players` are managed by fukurou and cannot be overridden. With `agent = true` (the default) fukurou copies the `FukurouAgent` plugin into `plugins/` and connects to it after the server has started. Without it, state queries, events and `execute` throw `UnsupportedCapabilityException`.
+
+### Networks
+
+`Velocity(backend)` starts a Velocity proxy with Paper servers behind it. Clients join through the proxy and move between the servers like real players:
+
+```kotlin
+class LobbyNetwork : GameServerExtension() {
+    val alice by player("Alice")
+
+    override fun type(config: FukurouConfig): ServerType = Velocity.fromProperties(config)
+
+    override fun ServerSpec.configure() {
+        label = "lobby-network"
+        listOf("lobby", "game").forEach { name ->
+            backend(name) {
+                serverHeap = "1G"
+                plugins { underTest(PluginSource.systemProperty("myplugin")) }
+            }
+        }
+    }
+}
+
+@ExtendWith(LobbyNetwork::class)
+class TravelTest {
+    @Test
+    suspend fun travel(network: LobbyNetwork) {
+        val alice = network.alice                        // joined "lobby", the first backend
+        val game = network.server.backend("game")
+        alice.switchTo("game")                           // types /server game and waits for the move
+        alice.teleport(0.5, -60.0, 0.5)                  // goes to the server Alice is on
+        game.command("myplugin start")
+        alice.awaitServer("lobby")                       // the plugin sends her back
+    }
+}
+```
+
+- `Velocity(backend: Paper, version = null, build = null, channel = PaperChannel.Stable)`: every backend runs the same `Paper`. Without a `version`, the newest Velocity version with a build in `channel` is used. `Velocity.fromProperties(config)` takes the backend from `Paper.fromProperties`, the version from `fukurou.velocityVersion` and the channel from `fukurou.paperChannel`. The newest Velocity may not support an alpha Minecraft version yet; the clients then cannot join.
+- `backend(label) { }` takes `serverHeap`, `startTimeout`, `plugins` and `serverFiles`. Everything else belongs on the network. The first backend is the one players join. fukurou writes `velocity.toml`, the forwarding secret and the `proxies` section of `config/paper-global.yml`; a `paper-global.yml` of yours must not contain `proxies`. Plugins on the proxy itself are not supported.
+- `network.server` is the proxy. It has no console or world, so `command`, `fill`, state queries, `events`, `execute` and similar throw `UnsupportedCapabilityException`; call them on `network.server.backend("game")`. `server.players` lists everyone, `backend("game").players` those who are there now.
+- `alice.currentServer` is the server she is on. `teleport`, `state()`, `give`, `sendCommand`, messages and the other server-side operations go there.
+- `switchTo(label)` does nothing when the player is already there. `awaitServer(label)` waits until the player is only on that server, so it also succeeds when the move finished before the call. Both throw an `AssertionError` after `timeout` (60 s).
+- `alice.leave()` closes the client and waits until the server saw her leave; until `alice.rejoin()` starts it again, input and `state()` throw `IllegalStateException`. She rejoins on the first backend. Both also work on a single Paper server.
+- Before each test every player returns to the first backend and all servers are reset. Commands cannot change players who are not on a server, so **what a player has on the other servers (inventory, position) stays there between tests**. Clear it after `switchTo`, or use `@FreshServer`.
+- The proxy and every backend have their own run directory (`velocity-26.3-lobby-network`, `paper-26.3-lobby-network-lobby`, …) with their own logs. The tests, screenshots and client logs are in the proxy's; steps on a backend have its label in front (`game: myplugin start`), and the backends' `result.json` files have no tests.
+- If one server dies, the whole network is stopped and the remaining tests are skipped.
 
 ### Isolation
 
@@ -388,7 +435,7 @@ JUnit's own `@Tag` becomes `tests[].tags`, `@DisplayName` becomes `tests[].name`
 
 ### Memory budget
 
-All servers and clients of the JVM share a memory budget, `fukurou.memoryBudgetMb` (default: 90% of `MemAvailable` when first needed). One server is estimated at `serverHeap + 750 MB` plus `clientHeap + 900 MB` per player (5,234 MB for the default heaps and one player: 2048 + 750 + 1536 + 900). Before a server starts, servers that no test class is using any more are stopped, least recently used first, until the new one fits. If the servers in use alone do not fit, a `ServerBudgetException` lists the estimates; raise the budget, use a bigger runner, or lower `serverHeap` / `clientHeap` or the number of players.
+All servers and clients of the JVM share a memory budget, `fukurou.memoryBudgetMb` (default: 90% of `MemAvailable` when first needed). One server is estimated at `serverHeap + 750 MB` plus `clientHeap + 900 MB` per player; a network counts the proxy and every backend as a server (5,234 MB for the default heaps and one player: 2048 + 750 + 1536 + 900). Before a server starts, servers that no test class is using any more are stopped, least recently used first, until the new one fits. If the servers in use alone do not fit, a `ServerBudgetException` lists the estimates; raise the budget, use a bigger runner, or lower `serverHeap` / `clientHeap` or the number of players.
 
 ### `GameServer`
 
@@ -396,6 +443,7 @@ All servers and clients of the JVM share a memory budget, `fukurou.memoryBudgetM
 | --- | --- |
 | `type`, `label`, `resultId`, `joinAddress`, `players`, `log` | The server's type, label, run id, address, joined players and console log view. |
 | `player(name)` | A joined player by name. |
+| `backends`, `backend(label)` | The servers behind a proxy. See [Networks](#networks). |
 | `command(command, check = CommandCheck.FailOnError)` | Run a console command over RCON (a leading `/` is ignored). An error reply (`Unknown or incomplete command`, `Incorrect argument`, …) throws `CommandFailedError` unless `check = CommandCheck.ReturnRaw`. Returns `CommandResponse(command, text)`. |
 | `fill(from, to, block, world)`, `setBlock(at, block, world)`, `time(ticks)`, `weatherClear()` | Command shortcuts. `block` is a block state string such as `minecraft:oak_stairs[facing=east]`. |
 | `mark()`, `awaitLog(pattern, timeout = 60.seconds, after = null)`, `assertNoLog(pattern, after = null)` | Server console log matching, inside the test's window. |
@@ -411,6 +459,8 @@ All servers and clients of the JVM share a memory budget, `fukurou.memoryBudgetM
 | Member | Description |
 | --- | --- |
 | `name`, `uuid`, `profile`, `server`, `log` | The offline-mode name and UUID, declaration, server and client log (`logs/latest.log`) view. |
+| `currentServer`, `switchTo(label)`, `awaitServer(label)` | Where the player is in a [network](#networks), and moving between its servers. |
+| `leave()`, `rejoin()` | Close the client and leave the server; start it again and join. |
 | `pressKey(key)`, `pressChord(KeySym.F3 + KeySym.D)`, `typeText(text)` | Keyboard input through `xdotool`. |
 | `chat(text)` | Open chat with T, type, press Enter. Works for commands. |
 | `sendCommand(command, timeout = 10.seconds)` | `chat("/command")`, then wait for the server's `issued server command` line. |
@@ -565,6 +615,8 @@ Every call below becomes one entry in `tests[].steps` (`on` is `server`, a playe
 | `holdKey` | player | `hold_key` | `w 2s` |
 | `typeText` / `chat` | player | `type_text` / `chat` | the text |
 | `sendCommand(c)` | player, then `server` | `chat`, then `wait_for_log` | `/c`, then the echo pattern |
+| `switchTo` / `awaitServer` | player | `switch_server` / `await_server` | the server's label |
+| `leave` / `rejoin` | player | `leave` / `rejoin` | the label of the server left / joined |
 | `mouseMove` | player | `mouse_move` | `640,360` |
 | `click` / `attack` / `useItem` | player | `click` | `left` / `right` / `middle` |
 | `click(x, y)` | player | `mouse_move`, then `click` | `x,y`, then the button |
@@ -585,6 +637,8 @@ Every call below becomes one entry in `tests[].steps` (`on` is `server`, a playe
 | `eventually` | `null` | `eventually` | `10s` |
 | `awaitUntil(description)` | `null` | `await_until` | the description |
 | `Screenshot.assertMatches(baseline)` | player | `compare_screenshot` | the baseline file name |
+
+In a network, steps on a server behind the proxy have its label in front of `label`: `main: say hi`.
 
 `repeat { }` and `parallel { }` have no entries of their own: the steps inside carry `repeat` and `parallel` fields. `phase` is `beforeEach` inside `setUp`, `fixture` inside `server.fixture(name) { }`, and `test` otherwise. Steps outside a test (`onStarted`, `tearDown`) are only written to `logs/harness.log`. See [contract.md](contract.md#steps).
 

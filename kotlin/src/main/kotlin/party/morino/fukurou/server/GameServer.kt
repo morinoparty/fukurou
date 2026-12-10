@@ -44,14 +44,17 @@ public interface GameServer : ForwardingAudience, AutoCloseable {
     /** クライアントの接続先（127.0.0.1:<port>）。 */
     public val joinAddress: InetSocketAddress
 
-    /** 参加済みのプレイヤー（参加順）。 */
+    /** 参加済みのプレイヤー（参加順）。プロキシの後ろのサーバーでは、今そこに居るプレイヤーだけ。 */
     public val players: List<Player>
 
     /** サーバーのコンソールの記録。テストごとの窓で見る。 */
     public val log: LogView
 
-    /** プロキシ（Velocity）の後ろのサーバー。Paper は常に空（§10）。 */
+    /** プロキシ（Velocity）の後ろのサーバー（宣言順。最初が入口）。Paper は常に空。 */
     public val backends: List<GameServer> get() = emptyList()
+
+    /** プロキシの後ろのサーバー。label は ServerSpec.backend で宣言した名前（"res"）。無ければ一覧つきの IllegalArgumentException。 */
+    public fun backend(label: String): GameServer
 
     /** プレイヤーを参加させる。クライアントは JVM 全体で 1 台ずつ起動する。 */
     public suspend fun join(profile: PlayerProfile): Player

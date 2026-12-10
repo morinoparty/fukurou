@@ -13,6 +13,8 @@ import java.nio.file.Path
  * @property maxPlayers 参加させるプレイヤーの数
  * @property serverHeap サーバーの -Xmx
  * @property serverJava サーバーを起動する java
+ * @property forwarding プロキシの後ろのサーバーなら、プレイヤーの情報の受け取り方
+ * @property backends プロキシなら、後ろのサーバー（宣言順。最初が入口）
  */
 public data class ProvisionRequest(
     val serverDir: Path,
@@ -22,4 +24,6 @@ public data class ProvisionRequest(
     val maxPlayers: Int,
     val serverHeap: String,
     val serverJava: Path,
+    val forwarding: ProxyForwarding? = null,
+    val backends: List<BackendAddress> = emptyList(),
 )

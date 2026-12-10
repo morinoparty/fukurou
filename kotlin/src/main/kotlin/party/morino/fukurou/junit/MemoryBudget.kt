@@ -1,5 +1,7 @@
 package party.morino.fukurou.junit
 
+import party.morino.fukurou.server.ServerDefinition
+
 /**
  * サーバーとクライアントのメモリの見積もりと、予算に収めるための退避の順序（§5.2）。純粋な計算だけを持つ。
  *
@@ -78,6 +80,13 @@ internal class MemoryBudget(val budgetMb: Long) {
          */
         fun estimateMb(serverHeap: String, clientHeap: String, players: Int): Long =
             heapMb(serverHeap) + SERVER_OVERHEAD_MB + players * (heapMb(clientHeap) + CLIENT_OVERHEAD_MB)
+
+        /**
+         * プロキシと後ろのサーバーをすべて含む、1 つの定義の見積もり（MB）。
+         */
+        fun estimateMb(definition: ServerDefinition): Long =
+            estimateMb(definition.serverHeap, definition.clientHeap, definition.players.size) +
+                definition.backends.values.sumOf { estimateMb(it.serverHeap, it.clientHeap, players = 0) }
 
         /**
          * -Xmx の値を MB にする（切り上げ）。

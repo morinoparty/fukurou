@@ -39,6 +39,7 @@ import party.morino.fukurou.engine.x11.MinecraftWindow
 import party.morino.fukurou.engine.x11.VirtualDisplay
 import party.morino.fukurou.error.ClientDiedException
 import party.morino.fukurou.error.FukurouException
+import party.morino.fukurou.error.HarnessTimeoutException
 import party.morino.fukurou.error.InputException
 import party.morino.fukurou.error.UnsupportedCapabilityException
 import party.morino.fukurou.log.LogMark
@@ -81,7 +82,7 @@ import kotlin.time.TimeSource
  * テストが持っている参照は古くならない。入力（キー・文字・チャット・撮影）はプレイヤーごとの Mutex で直列にし、
  * 2 つのレーンからの打鍵が混ざらないようにする。
  *
- * @property server 参加したサーバー
+ * @property server 参加したサーバー（ネットワークではプロキシ）
  * @property profile 参加前の宣言
  * @property client クライアントのプロセス
  * @property display 専用の仮想ディスプレイ
@@ -129,6 +130,15 @@ internal class PlayerSession(
     @Volatile
     var running: Boolean = false
         private set
+
+    /** leave でサーバーから抜けているか。 */
+    @Volatile
+    var away: Boolean = false
+        private set
+
+    /** 最後に居場所が 1 台に決まったサーバー。 */
+    @Volatile
+    private var lastServer: ServerInstance = server.entry
 
     /** 今の起動の latest.log の窓。起動し直すと付け替える。 */
     @Volatile
@@ -181,6 +191,8 @@ internal class PlayerSession(
     fun joined() {
         clientLogPath = ArtifactLayout.sessionClientLog(server.sessionIndex, name, launches)
         logWindow = LogWindow(client.latestLog)
+        away = false
+        lastServer = server.entry
     }
 
     /** クライアントとディスプレイを止める。 */
@@ -199,8 +211,14 @@ internal class PlayerSession(
         }
     }
 
-    /** 起動し直すべき理由（クライアントの死亡）。生きていれば null。 */
-    fun deathReason(): String? = (runCatching { client.checkAlive() }.exceptionOrNull() as? ClientDiedException)?.message
+    /** クライアントが死んでいれば ClientDiedException。leave で止めたものは死亡と数えない。 */
+    fun checkAlive() {
+        if (!away) client.checkAlive()
+    }
+
+    /** 起動し直すべき理由（クライアントの死亡か、leave したまま）。どちらでもなければ null。 */
+    fun deathReason(): String? =
+        if (away) "the player left and did not rejoin" else (runCatching { client.checkAlive() }.exceptionOrNull() as? ClientDiedException)?.message
 
     /**
      * クライアントを止めてログを回収し、起動し直して参加を待つ。
@@ -212,6 +230,104 @@ internal class PlayerSession(
         JoinCoordinator.join(server, this)
     }
 
+    // --- サーバー間の移動（ネットワーク） ------------------------------------------------------
+
+    /** 今居るサーバー。移動の途中では最後に居た場所。 */
+    override val currentServer: ServerInstance
+        get() {
+            // 1 台だけなら、ログを見るまでもない
+            if (server.backends.isEmpty()) return server
+            PlayerLocator.settled(server.playable) { it.hasPlayer(name) }?.let { lastServer = it }
+            return lastServer
+        }
+
+    /** サーバー側の操作の宛先。呼ぶたびに決める。 */
+    private fun here(): ServerInstance {
+        requirePresent()
+        return currentServer
+    }
+
+    /** leave した後の操作なら投げる。 */
+    private fun requirePresent() {
+        check(!away) { "$name left the server; call rejoin()" }
+    }
+
+    /** /server <label> を送り、移動が終わるまで待つ（switch_server）。 */
+    override suspend fun switchTo(label: String, timeout: Duration) {
+        val target = server.backend(label)
+        inputStep("switch_server", label) { run ->
+            if (isOnlyOn(target)) return@inputStep
+            // プロキシのコマンドはバックエンドのログに出ないので、sendCommand ではなく移動そのものを待つ
+            typeChat(run, "/server $label")
+            awaitArrival(target, timeout)
+        }
+    }
+
+    /** 移動が終わるまで待つ（await_server）。 */
+    override suspend fun awaitServer(label: String, timeout: Duration) {
+        val target = server.backend(label)
+        requirePresent()
+        StepRunner.step(server, name, "await_server", label) { _, _ -> awaitArrival(target, timeout) }
+    }
+
+    /** target だけがプレイヤーを参加中と見なしているか。 */
+    private fun isOnlyOn(target: ServerInstance): Boolean = PlayerLocator.settled(server.playable) { it.hasPlayer(name) } === target
+
+    /** target に着くまで待つ。時間切れは AssertionError（プラグインが移さなかった、など）。 */
+    private suspend fun awaitArrival(target: ServerInstance, timeout: Duration) {
+        waitFor(timeout, { isOnlyOn(target) }) {
+            AssertionError("$name did not reach ${target.shortLabel} within $timeout; $name is on ${currentServer.shortLabel}")
+        }
+    }
+
+    /** 条件が成り立つまで、サーバーとクライアントの生存を確かめながら待つ。 */
+    private suspend fun waitFor(timeout: Duration, condition: () -> Boolean, failure: () -> Throwable) {
+        val deadline = TimeSource.Monotonic.markNow() + timeout
+        while (!runInterruptible(Dispatchers.IO) { condition() }) {
+            if (deadline.hasPassedNow()) throw failure()
+            server.checkLiveness()
+            delay(LOCATION_POLL)
+        }
+    }
+
+    /** クライアントを止め、居たサーバーのログに退出が出るまで待つ（leave）。 */
+    override suspend fun leave() {
+        val from = here()
+        StepRunner.step(server, name, "leave", from.shortLabel) { _, _ ->
+            input.withLock {
+                // 止めたクライアントを死亡と数えないよう、止める前に印を付ける
+                away = true
+                shutdown()
+            }
+            waitFor(LEAVE_TIMEOUT, { !from.hasPlayer(name) }) {
+                HarnessTimeoutException("${from.resultId} did not log that $name left within $LEAVE_TIMEOUT")
+            }
+        }
+    }
+
+    /** クライアントを起動し直し、入口のサーバーに参加する（rejoin）。 */
+    override suspend fun rejoin() {
+        check(away) { "$name has not left the server; call leave() first" }
+        StepRunner.step(server, name, "rejoin", server.entry.shortLabel) { _, _ -> server.relaunchDuringTest(this) }
+    }
+
+    /**
+     * テストの前に入口のサーバーへ戻す（テストの外なので harness.log にだけ残る）。
+     *
+     * @return 戻れず、クライアントを起動し直すべき理由。入口に居れば null
+     */
+    suspend fun returnToEntry(): String? {
+        if (server.backends.isEmpty() || isOnlyOn(server.entry)) return null
+        return try {
+            switchTo(server.entry.shortLabel, RETURN_TIMEOUT)
+            null
+        } catch (error: AssertionError) {
+            error.message
+        } catch (error: InputException) {
+            error.message
+        }
+    }
+
     /** ウィンドウ。最初の呼び出し（と起動し直した後）は現れるまで待つ。 */
     private suspend fun window(timeout: Duration = server.definition.joinTimeout): MinecraftWindow =
         window ?: MinecraftWindow.waitFor(display.display, KEYCODES, timeout).also { window = it }
@@ -219,8 +335,10 @@ internal class PlayerSession(
     // --- 入力（xdotool） -------------------------------------------------------------
 
     /** 入力のステップ。記録し、プレイヤーの入力のロックを取ってから本体を実行する。 */
-    private suspend fun <T> inputStep(action: String, label: String, body: suspend (TestRun?) -> T): T =
-        StepRunner.step(server, name, action, label, inputPlayer = name) { run, _ -> input.withLock { body(run) } }
+    private suspend fun <T> inputStep(action: String, label: String, body: suspend (TestRun?) -> T): T {
+        requirePresent()
+        return StepRunner.step(server, name, action, label, inputPlayer = name) { run, _ -> input.withLock { body(run) } }
+    }
 
     /** キーを 1 回押す（press_key）。 */
     override suspend fun pressKey(key: KeySym) {
@@ -250,28 +368,32 @@ internal class PlayerSession(
 
     /** T でチャット欄を開き、0.5 秒待って入力し、Return で送る（chat）。 */
     override suspend fun chat(text: String) {
-        inputStep("chat", text) { run ->
-            // 最後まで送れれば画面は残らない。途中で失敗するとチャット欄が開いたままなので、その間だけ touched にする
-            val alreadyTouched = run?.touched?.contains(name) ?: true
-            run?.touched?.add(name)
-            val current = window()
-            current.pressKey(KeySym.T)
-            // チャット欄が開く前に入力すると先頭の文字が欠ける
-            delay(CHAT_OPEN_WAIT)
-            current.typeText(text)
-            current.pressKey(KeySym.ENTER)
-            if (!alreadyTouched) run?.touched?.remove(name)
-        }
+        inputStep("chat", text) { run -> typeChat(run, text) }
+    }
+
+    /** チャット欄を開いて text を送る。呼び出し側が入力のロックを持っている前提。 */
+    private suspend fun typeChat(run: TestRun?, text: String) {
+        // 最後まで送れれば画面は残らない。途中で失敗するとチャット欄が開いたままなので、その間だけ touched にする
+        val alreadyTouched = run?.touched?.contains(name) ?: true
+        run?.touched?.add(name)
+        val current = window()
+        current.pressKey(KeySym.T)
+        // チャット欄が開く前に入力すると先頭の文字が欠ける
+        delay(CHAT_OPEN_WAIT)
+        current.typeText(text)
+        current.pressKey(KeySym.ENTER)
+        if (!alreadyTouched) run?.touched?.remove(name)
     }
 
     /** チャット欄からコマンドを送り、種類の CommandEcho が返すサーバーログの行を待つ。 */
     override suspend fun sendCommand(command: String, timeout: Duration): LogMatch {
         val stripped = command.removePrefix("/")
-        val echo = server.capability(CommandEcho::class) ?: throw UnsupportedCapabilityException(server.type.id, "CommandEcho")
+        val current = here()
+        val echo = current.capability(CommandEcho::class) ?: throw UnsupportedCapabilityException(current.type.id, "CommandEcho")
         // 送信前に印を付け、同じテストの前のコマンドの行に一致しないようにする
-        val mark = server.mark()
+        val mark = current.mark()
         chat("/$stripped")
-        return server.awaitLog(echo.issuedCommand(name, stripped), timeout, mark)
+        return current.awaitLog(echo.issuedCommand(name, stripped), timeout, mark)
     }
 
     /** F5 を必要な回数押して視点を合わせる（1 回 1 ステップ）。 */
@@ -408,6 +530,7 @@ internal class PlayerSession(
         press: suspend (MinecraftWindow) -> Unit,
         release: suspend (MinecraftWindow) -> Unit,
     ) {
+        requirePresent()
         StepRunner.step(server, name, action, label, inputPlayer = name) { run, _ ->
             run?.touched?.add(name)
             var current: MinecraftWindow? = null
@@ -456,6 +579,7 @@ internal class PlayerSession(
         // ファイル名とビューアのパスになるので、テストの id と同じ規則に限る
         require(ResultIds.TEST_ID.matches(name)) { "screenshot name '$name' must match ${ResultIds.TEST_ID.pattern}" }
         require(name != FAILURE_SCREENSHOT) { "'$FAILURE_SCREENSHOT' is reserved for the screenshot taken when a test fails" }
+        requirePresent()
         return StepRunner.step(server, this.name, "screenshot", name, inputPlayer = this.name, screenshotOf = { it.artifactPath }) { run, stepId ->
             checkNotNull(run) { "screenshot($name) needs a running test; call it inside server.test { } or a JUnit test" }
             // eventually / awaitUntil の試行（stepId が null）では撮り直しを許し、そのブロックのステップに結びつける
@@ -518,11 +642,11 @@ internal class PlayerSession(
 
     /** PlayerCommands の能力。 */
     private fun commands(): PlayerCommands =
-        server.capability(PlayerCommands::class) ?: throw UnsupportedCapabilityException(server.type.id, "PlayerCommands")
+        server.entry.capability(PlayerCommands::class) ?: throw UnsupportedCapabilityException(server.entry.type.id, "PlayerCommands")
 
     /** 指定の位置へテレポートする。 */
     override suspend fun teleport(location: Location) {
-        server.executeCalls(commands().teleport(name, location))
+        here().executeCalls(commands().teleport(name, location))
     }
 
     /** 座標を指定してテレポートする。 */
@@ -532,31 +656,31 @@ internal class PlayerSession(
 
     /** ゲームモードを変える。 */
     override suspend fun gamemode(mode: GameMode) {
-        server.executeCalls(commands().gamemode(name, mode))
+        here().executeCalls(commands().gamemode(name, mode))
     }
 
     /** op にする。 */
     override suspend fun op() {
-        server.executeCalls(commands().op(name))
+        here().executeCalls(commands().op(name))
     }
 
     /** op を外す。 */
     override suspend fun deop() {
-        server.executeCalls(commands().deop(name))
+        here().executeCalls(commands().deop(name))
     }
 
     /** アイテムを与える。 */
     override suspend fun give(item: Key, count: Int) {
-        server.executeCalls(commands().give(name, item, count))
+        here().executeCalls(commands().give(name, item, count))
     }
 
     /** 位置を変えずに向きを変える（サーバー側の回転）。 */
     override suspend fun look(yaw: Float, pitch: Float) {
-        server.executeCalls(commands().rotate(name, yaw, pitch))
+        here().executeCalls(commands().rotate(name, yaw, pitch))
     }
 
     /** サーバーから見た状態（エージェント）。 */
-    override suspend fun state(): PlayerSnapshot = server.agentAccess.player(name)
+    override suspend fun state(): PlayerSnapshot = here().agentAccess.player(name)
 
     // --- クライアントログの照合 -----------------------------------------------------------
 
@@ -593,7 +717,7 @@ internal class PlayerSession(
 
     /** 種類の AudienceCommands で計画し、送って記録する。 */
     private fun audience(method: String, plan: (AudienceCommands) -> List<CommandCall>) {
-        AudienceDispatcher.dispatch(server, method, plan)
+        AudienceDispatcher.dispatch(here(), method, plan)
     }
 
     /** 対応するコマンドが無い操作。Adventure の契約（何もしない）と違い、黙って捨てずに投げる。 */
@@ -683,12 +807,12 @@ internal class PlayerSession(
 
     /** bossbar add / set。 */
     override fun showBossBar(bar: BossBar) {
-        server.bossBars.show(bar, name)
+        here().bossBars.show(bar, name)
     }
 
     /** bossbar set players / remove。 */
     override fun hideBossBar(bar: BossBar) {
-        server.bossBars.hide(bar, name)
+        here().bossBars.hide(bar, name)
     }
 
     /** プレイヤーの位置で鳴らす。 */
@@ -810,6 +934,15 @@ internal class PlayerSession(
 
         /** 書き込みが終わったと見なすまでサイズが変わらない時間。 */
         private val SCREENSHOT_STABLE: Duration = 500.milliseconds
+
+        /** 居場所を確かめる間隔。 */
+        private val LOCATION_POLL: Duration = 250.milliseconds
+
+        /** クライアントを止めてから、サーバーが退出をログに書くまでの待ちの上限。 */
+        private val LEAVE_TIMEOUT: Duration = 60.seconds
+
+        /** テストの前に入口へ戻す待ちの上限。過ぎたらクライアントを起動し直す。 */
+        private val RETURN_TIMEOUT: Duration = 20.seconds
 
         /** クライアントを止める猶予。 */
         private val CLIENT_GRACE: Duration = 10.seconds

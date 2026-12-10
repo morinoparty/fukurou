@@ -65,7 +65,9 @@ internal class PaperPlatform(
         val port = services.freePort()
         val rconPort = services.freePort()
         val password = newPassword()
-        val managed = managedProperties(port, rconPort, password, request.maxPlayers)
+        val managed = managedProperties(port, rconPort, password, request.maxPlayers) +
+            // プロキシの後ろでは、認証はプロキシの仕事になる
+            if (request.forwarding != null) mapOf("online-mode" to "false") else emptyMap()
         val ignored = PaperDirectory.prepare(
             serverDir = request.serverDir,
             serverFiles = request.serverFiles,
@@ -75,6 +77,7 @@ internal class PaperPlatform(
             managed = managed,
         )
         ignored.forEach { services.warn("server property $it is managed by fukurou; the given value is ignored") }
+        request.forwarding?.let { PaperForwarding.install(request.serverDir, it) }
         // サーバーディレクトリを作り直した後に入れる（ポートとトークンはセッションごとに新しくする）
         val agentEndpoint = agent?.let { PaperAgentInstall.install(request.serverDir, it, services.freePort()) }
         if (javaMajor == null) javaMajor = JavaRequirement.actualMajor(request.serverJava)
@@ -120,6 +123,8 @@ internal class PaperPlatform(
     override val portConflictPattern: Regex = Regex("FAILED TO BIND TO PORT")
 
     override fun joinedPattern(player: String): Regex = VanillaCommands.joined(player)
+
+    override fun leftPattern(player: String): Regex = VanillaCommands.left(player)
 
     override fun openChannel(provisioned: Provisioned): CommandChannel? =
         when (val endpoint = provisioned.channelEndpoint) {

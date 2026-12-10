@@ -71,4 +71,10 @@ internal object VanillaCommands {
 
     /** サーバーログでこのプレイヤーの参加を示す行。名前の一部が一致する別のプレイヤーと取り違えないよう \b を付ける。 */
     fun joined(player: String): Regex = Regex("\\b${Regex.escape(player)} joined the game")
+
+    /** サーバーログでこのプレイヤーの退出を示す行。 */
+    fun left(player: String): Regex = Regex("\\b${Regex.escape(player)} left the game")
+
+    /** from と to を角とする正方形（ブロックの x, z）のチャンクを読み込んだままにする。既に指定済みという応答は失敗と判定されない。 */
+    fun forceLoad(from: Int, to: Int): CommandCall = CommandCall("forceload add $from $from $to $to")
 }

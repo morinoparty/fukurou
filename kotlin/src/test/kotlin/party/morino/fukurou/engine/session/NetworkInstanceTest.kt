@@ -1,0 +1,212 @@
+package party.morino.fukurou.engine.session
+
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import party.morino.fukurou.Fukurou
+import party.morino.fukurou.FukurouConfig
+import party.morino.fukurou.engine.process.HostCheck
+import party.morino.fukurou.error.FukurouException
+import party.morino.fukurou.error.ServerUnavailableException
+import party.morino.fukurou.error.UnsupportedCapabilityException
+import party.morino.fukurou.junit.fixture.platform.FakePlatform
+import party.morino.fukurou.player.PlayerProfile
+import party.morino.fukurou.server.GameServer
+import party.morino.fukurou.server.Isolation
+import party.morino.fukurou.server.ServerType
+import party.morino.fukurou.server.velocity.ProxyType
+import party.morino.fukurou.spi.CommandChannel
+import party.morino.fukurou.spi.PlatformServices
+import party.morino.fukurou.spi.ServerPlatform
+import party.morino.fukurou.spi.model.ProvisionRequest
+import party.morino.fukurou.spi.model.Provisioned
+import party.morino.fukurou.version.MinecraftVersion
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.io.path.exists
+import kotlin.io.path.name
+import kotlin.io.path.readText
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/** プロキシのネットワークの起動・停止・記録を、シェルを起動する偽の種類で確かめる。Minecraft は使わない。 */
+class NetworkInstanceTest {
+    @TempDir
+    lateinit var dir: Path
+
+    /** 起動した順と、止まるよう頼まれた順（run id）。 */
+    private val events = CopyOnWriteArrayList<String>()
+
+    /** 受け取った起動の依頼（run id → 依頼）。 */
+    private val requests = mutableMapOf<String, ProvisionRequest>()
+
+    /** 準備完了の前に終わるサーバーの run id。 */
+    private var broken: String? = null
+
+    private lateinit var fukurou: Fukurou
+    private val originalProbe = HostCheck.probe
+
+    @BeforeEach
+    fun setUp() {
+        HostCheck.probe = { null }
+        val properties = mapOf(
+            "fukurou.acceptEula" to "true",
+            "fukurou.workDir" to dir.resolve("work").toString(),
+            "fukurou.outDir" to dir.resolve("out").toString(),
+            "fukurou.serverJava" to "current",
+        )
+        fukurou = Fukurou(FukurouConfig.fromSources(properties, emptyMap()))
+    }
+
+    @AfterEach
+    fun tearDown() {
+        fukurou.close()
+        HostCheck.probe = originalProbe
+    }
+
+    /** 偽のサーバー。サーバーのディレクトリに die を置くと終わり、TERM で終わると terminated を残す。 */
+    private inner class Platform(
+        override val type: ServerType,
+        services: PlatformServices,
+        private val fake: FakePlatform = FakePlatform(type, services),
+    ) : ServerPlatform by fake {
+        private var runId = ""
+
+        override suspend fun requiredJava(): Int = Runtime.version().feature()
+
+        override suspend fun provision(request: ProvisionRequest): Provisioned {
+            runId = request.serverDir.parent.name
+            events += "start $runId"
+            requests[runId] = request
+            val script = if (runId == broken) "exit 3" else {
+                "trap 'echo terminated; exit 0' TERM; echo 'Done (0.1s)!'; while [ ! -e stop ] && [ ! -e die ]; do sleep 0.05; done"
+            }
+            return fake.provision(request).copy(command = listOf("sh", "-c", script))
+        }
+
+        override fun openChannel(provisioned: Provisioned): CommandChannel? = if (type is ProxyType) null else fake.openChannel(provisioned)
+
+        override suspend fun requestStop(channel: CommandChannel?) {
+            events += "stop $runId"
+            if (type !is ProxyType) fake.requestStop(channel)
+        }
+    }
+
+    private inner class Backend : ServerType {
+        override val id = "fake"
+        override val minecraftVersion = MinecraftVersion("26.3")
+
+        override fun createPlatform(services: PlatformServices): ServerPlatform = Platform(this, services)
+    }
+
+    private inner class Proxy : ProxyType {
+        override val backend: ServerType = Backend()
+        override val id = "proxy"
+        override val minecraftVersion = MinecraftVersion("26.3")
+
+        override fun createPlatform(services: PlatformServices): ServerPlatform = Platform(this, services)
+    }
+
+    /** label ごとに run id を変える（run id は JVM の中で使い回せない）。 */
+    private fun network(label: String) = fukurou.server(Proxy()) {
+        this.label = label
+        isolation = Isolation.None
+        startTimeout = 30.seconds
+        backend("res")
+        backend("main")
+    }
+
+    private fun result(runId: String): JsonObject =
+        Json.parseToJsonElement(dir.resolve("out/$runId/result.json").readText()).jsonObject
+
+    private fun JsonObject.string(name: String): String = getValue(name).jsonPrimitive.content
+
+    @Test
+    @DisplayName("starts the backends in order before the proxy, stops the proxy first, and records steps on the proxy")
+    fun lifecycle() = runBlocking {
+        val server = network("net-a").start()
+        val (proxy, res, main) = listOf("proxy-26.3-net-a", "fake-26.3-net-a-res", "fake-26.3-net-a-main")
+        assertEquals(listOf("start $res", "start $main", "start $proxy"), events)
+        // プロキシは後ろのサーバーの接続先を、全員が同じ秘密を受け取る
+        assertEquals(listOf("res", "main"), requests.getValue(proxy).backends.map { it.label })
+        assertEquals(server.backend("main").joinAddress.port, requests.getValue(proxy).backends.last().port)
+        val secret = requests.getValue(proxy).forwarding!!.secret
+        assertTrue(requests.values.all { it.forwarding?.secret == secret })
+        assertFalse(secret in requests.getValue(proxy).toString())
+
+        assertSame(server.backends.first(), server.backend("res"))
+        assertTrue("backends: res, main" in assertThrows<IllegalArgumentException> { server.backend("x") }.message.orEmpty())
+        assertThrows<IllegalStateException> { server.backend("res").stop() }
+        assertThrows<IllegalStateException> { server.backend("res").join(PlayerProfile("Alice")) }
+
+        server.test("steps") {
+            backend("main").command("say hi")
+            backend("res").fixture("stage") { command("say stage") }
+            val error = assertThrows<UnsupportedCapabilityException> { command("say hi") }
+            assertTrue("use server.backend(\"res\")" in error.message.orEmpty(), error.message)
+            assertThrows<UnsupportedCapabilityException> { currentTick() }
+            assertThrows<UnsupportedCapabilityException> { time(0) }
+        }
+        server.stop()
+
+        assertEquals(listOf("stop $proxy", "stop $res", "stop $main"), events.drop(3))
+        // コマンド経路の無いプロキシは、60 秒待たずに TERM で止める
+        assertTrue("terminated" in dir.resolve("out/$proxy/logs/sessions/0/server.log").readText())
+        val test = result(proxy).getValue("tests").jsonArray.single().jsonObject
+        assertEquals("passed", test.string("status"))
+        val steps = test.getValue("steps").jsonArray.map { it.jsonObject }
+        assertEquals(listOf("main: say hi", "res: say stage", "say hi"), steps.map { it.string("label") })
+        assertEquals("stage", steps[1].string("fixture"))
+        for (backend in listOf(res, main)) {
+            val recorded = result(backend)
+            assertEquals("passed", recorded.string("status"))
+            assertTrue(recorded.getValue("tests").jsonArray.isEmpty())
+            assertEquals("fake", recorded.getValue("minecraft").jsonObject.string("server"))
+        }
+    }
+
+    @Test
+    @DisplayName("a backend that does not start fails both results and stops what was running")
+    fun brokenBackend() = runBlocking {
+        broken = "fake-26.3-net-b-main"
+        val error = assertThrows<FukurouException> { network("net-b").start() }
+        assertTrue("backend main did not start" in error.message.orEmpty(), error.message)
+        assertEquals(listOf("start fake-26.3-net-b-res", "start fake-26.3-net-b-main", "stop fake-26.3-net-b-res"), events)
+        assertTrue("backend main" in result("proxy-26.3-net-b").getValue("failure").jsonObject.string("message"))
+        assertEquals("server-start", result("fake-26.3-net-b-main").getValue("failure").jsonObject.string("phase"))
+    }
+
+    @Test
+    @DisplayName("the death of one backend ends the whole network")
+    fun deadBackend() = runBlocking {
+        val server: GameServer = network("net-c").start()
+        assertThrows<ServerUnavailableException> {
+            server.test("dies") {
+                val directory = requests.getValue("fake-26.3-net-c-main").serverDir
+                Files.createFile(directory.resolve("die"))
+                backend("res").awaitLog(Regex("never"), 30.seconds)
+            }
+        }
+        assertTrue(events.containsAll(listOf("stop proxy-26.3-net-c", "stop fake-26.3-net-c-res")), events.toString())
+        assertThrows<ServerUnavailableException> { server.test("after") {} }
+        server.stop()
+        val tests = result("proxy-26.3-net-c").getValue("tests").jsonArray.map { it.jsonObject.string("status") }
+        assertEquals(listOf("failed", "skipped"), tests)
+        assertEquals("server", result("proxy-26.3-net-c").getValue("failure").jsonObject.string("phase"))
+    }
+}

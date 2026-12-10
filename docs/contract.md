@@ -2,7 +2,7 @@
 
 This is the only interface between the test harness (the Kotlin library `com.github.morinoparty:fukurou` and the `morinoparty/fukurou` action) and the viewer (`fukurou/ui`). Both live in this repository and are released together under one tag.
 
-A `result.json` describes one server run: one `GameServerExtension` (one server) against one Minecraft version. Every test that used that server is a test of that run, in the order the tests were planned. Between tests the harness resets the world and the clients according to the server's isolation; a test that needs a fresh server gets a new server session.
+A `result.json` describes one server run: one `GameServerExtension` (one server) against one Minecraft version. Every test that used that server is a test of that run, in the order the tests were planned. Between tests the harness resets the world and the clients according to the server's isolation; a test that needs a fresh server gets a new server session. A proxy network writes one `result.json` for the proxy, which has the tests, and one without tests for every server behind it.
 
 ## 1. Output directory (one artifact per Minecraft version)
 

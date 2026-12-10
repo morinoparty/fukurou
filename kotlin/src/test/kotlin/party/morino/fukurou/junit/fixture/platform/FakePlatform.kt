@@ -39,6 +39,8 @@ class FakePlatform(override val type: ServerType, private val services: Platform
 
     override fun joinedPattern(player: String): Regex = Regex("""\b$player joined""")
 
+    override fun leftPattern(player: String): Regex = Regex("""\b$player left""")
+
     override fun openChannel(provisioned: Provisioned): CommandChannel = FakeChannel()
 
     override val responseCheck: ResponseCheck = ResponseCheck { _, response -> response?.startsWith("Unknown") == true }

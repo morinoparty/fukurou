@@ -6,13 +6,14 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import party.morino.fukurou.engine.net.Http
 import party.morino.fukurou.error.SetupException
 import party.morino.fukurou.server.paper.PaperChannel
 import party.morino.fukurou.version.MinecraftVersion
 
 /**
- * Paper のダウンロード API（fill v3）。
+ * PaperMC のダウンロード API（fill v3）。Velocity も同じ形なので、projectUrl を変えて使う。
  *
  * @property http Paper が求める User-Agent を付ける HTTP
  * @property projectUrl プロジェクトの URL（テストで差し替えられるようにする）
@@ -26,12 +27,9 @@ internal class PaperApi(
      * 指定が無ければ、threshold で許されるチャンネルのうち最も新しいビルド。
      */
     suspend fun resolve(version: MinecraftVersion, threshold: PaperChannel, build: Int?): PaperBuild {
-        val base = "$projectUrl/versions/$version/builds"
         try {
-            if (build != null) return decode("$base/$build", http.getJson("$base/$build"), PaperBuild.serializer())
-            val url = "$base?${PaperBuildPicker.channelQuery(threshold)}"
-            val builds = decode(url, http.getJson(url), BUILD_LIST)
-            return PaperBuildPicker.pick(builds, threshold)
+            if (build != null) return build(version.id, build)
+            return newestAccepted(version.id, threshold)
                 ?: throw SetupException(PaperBuildPicker.noAcceptedBuildMessage(version, threshold))
         } catch (error: Http.NotFound) {
             // 存在しないバージョンやビルドの指定は入力の誤り
@@ -40,8 +38,14 @@ internal class PaperApi(
         }
     }
 
+    /** 番号を指定したビルド。無ければ [Http.NotFound]。 */
+    suspend fun build(version: String, build: Int): PaperBuild {
+        val url = "$projectUrl/versions/$version/builds/$build"
+        return decode(url, http.getJson(url), PaperBuild.serializer())
+    }
+
     /**
-     * Paper にビルドがある全バージョン。
+     * ビルドがある全バージョン（新しい順）。
      * プロジェクトの versions は {"1.21": ["1.21.11", …]} のようにまとめてあるので平らにする。
      * pre-release も含むので [MinecraftVersion] にはしない。
      */
@@ -70,8 +74,20 @@ internal class PaperApi(
      */
     suspend fun hasAcceptedBuild(version: String, threshold: PaperChannel): Boolean {
         if (PaperBuildPicker.channelAccepted(latestChannel(version), threshold)) return true
+        return newestAccepted(version, threshold) != null
+    }
+
+    /** そのバージョンで、threshold で許されるチャンネルの最も新しいビルド。無ければ null。 */
+    suspend fun newestAccepted(version: String, threshold: PaperChannel): PaperBuild? {
         val url = "$projectUrl/versions/$version/builds?${PaperBuildPicker.channelQuery(threshold)}"
-        return PaperBuildPicker.pick(decode(url, http.getJson(url), BUILD_LIST), threshold) != null
+        return PaperBuildPicker.pick(decode(url, http.getJson(url), BUILD_LIST), threshold)
+    }
+
+    /** そのバージョンの起動に必要な Java の major 番号。応答に無ければ null。 */
+    suspend fun minimumJava(version: String): Int? {
+        val details = http.getJson("$projectUrl/versions/$version") as? JsonObject
+        val java = (details?.get("version") as? JsonObject)?.get("java") as? JsonObject
+        return ((java?.get("version") as? JsonObject)?.get("minimum") as? JsonPrimitive)?.intOrNull
     }
 
     /** JSON をモデルにする。形が違えば SetupException。 */
@@ -87,6 +103,9 @@ internal class PaperApi(
     companion object {
         /** Paper のプロジェクトの URL。 */
         const val PROJECT_URL: String = "https://fill.papermc.io/v3/projects/paper"
+
+        /** Velocity のプロジェクトの URL。 */
+        const val VELOCITY_PROJECT_URL: String = "https://fill.papermc.io/v3/projects/velocity"
 
         /** ビルド一覧（配列）の読み手。 */
         private val BUILD_LIST = kotlinx.serialization.builtins.ListSerializer(PaperBuild.serializer())

@@ -32,7 +32,8 @@ export interface FukurouInfo {
 
 export interface MinecraftInfo {
   version: string;
-  server: "paper";
+  /** サーバーの種類（"paper"、プロキシのネットワークでは "velocity"） */
+  server: string;
   build: number | null;
   channel: string | null;
 }

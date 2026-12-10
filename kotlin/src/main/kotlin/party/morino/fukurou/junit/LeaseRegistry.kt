@@ -143,12 +143,12 @@ internal object LeaseRegistry {
         val others = plan.keys - extensionClass
         val keep = others.mapNotNull { kind ->
             // run id は種類・版・label から決まる。作れない拡張の分は（どうせ作り直すので）残さなくてよい
-            runCatching { FukurouExtensions.instantiate(kind)?.buildDefinition(fukurou)?.let(::runIdOf) }.getOrNull()
-        }.toSet() + runIdOf(definition)
+            runCatching { FukurouExtensions.instantiate(kind)?.buildDefinition(fukurou)?.let(::runIdsOf) }.getOrNull()
+        }.flatten().toSet() + runIdsOf(definition)
         ArtifactLayout.pruneStale(fukurou.config.outDir, keep)
     }
 
-    /** 定義の run id（JVM 内の重複で付く -2 などは含まない）。 */
-    private fun runIdOf(definition: ServerDefinition): String =
-        ResultIds.runId(definition.type.id, definition.type.minecraftVersion.id, definition.label)
+    /** 定義と後ろのサーバーの run id（JVM 内の重複で付く -2 などは含まない）。 */
+    fun runIdsOf(definition: ServerDefinition): List<String> =
+        (listOf(definition) + definition.backends.values).map { ResultIds.runId(it.type.id, it.type.minecraftVersion.id, it.label) }
 }

@@ -92,7 +92,7 @@ internal class ServerLease private constructor(
     private var nextOrder = 0
 
     /** サーバーとクライアントのメモリの見積もり（MB）。 */
-    val estimateMb: Long = MemoryBudget.estimateMb(definition.serverHeap, definition.clientHeap, definition.players.size)
+    val estimateMb: Long = MemoryBudget.estimateMb(definition)
 
     /** 宣言したプレイヤー（宣言順 = 参加順）。 */
     val players: List<PlayerProfile> get() = definition.players

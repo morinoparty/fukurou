@@ -5,7 +5,6 @@ import party.morino.fukurou.ServerJava
 import party.morino.fukurou.engine.plugin.JavaRequirement
 import party.morino.fukurou.error.SetupException
 import party.morino.fukurou.spi.plugin.ResolvedPlugin
-import party.morino.fukurou.version.MinecraftVersion
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -42,10 +41,12 @@ internal object ServerJavaResolver {
      *
      * auto は 必要な major = max(Mojang の要求, プラグインの class major - 44) の JDK を使う（[auto]）。
      * current とパスは v2 と同じで、足りるかどうかはこの後の JavaCheck が確かめる。
+     *
+     * @param serverJava サーバー本体が要求する Java の major 番号（Mojang か種類の示す値）
      */
     suspend fun resolve(
         fukurou: Fukurou,
-        version: MinecraftVersion,
+        serverJava: Int,
         plugins: List<ResolvedPlugin>,
         log: (String) -> Unit,
         warn: (String) -> Unit,
@@ -53,7 +54,7 @@ internal object ServerJavaResolver {
         is ServerJava.Path -> executable(choice.executable)
         ServerJava.Current -> currentJava()
         ServerJava.Auto -> {
-            val required = JavaRequirement.required(fukurou.mojang.javaMajor(version.id), plugins)
+            val required = JavaRequirement.required(serverJava, plugins)
             auto(
                 required = required,
                 currentFeature = Runtime.version().feature(),

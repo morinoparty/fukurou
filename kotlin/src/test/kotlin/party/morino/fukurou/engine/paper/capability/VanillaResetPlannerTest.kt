@@ -71,6 +71,17 @@ class VanillaResetPlannerTest {
     }
 
     @Test
+    @DisplayName("Keeps the arena loaded first when asked, even without players")
+    fun keepLoaded() {
+        val calls = VanillaResetPlanner.plan(emptyList(), Isolation.Reset(), keepLoaded = true).map { it.command }
+        assertEquals("forceload add -16 -16 15 15", calls.first())
+        assertEquals("fill -16 -60 -16 15 -37 15 minecraft:air", calls[1])
+        assertEquals("weather clear", calls.last())
+        val noArena = VanillaResetPlanner.plan(emptyList(), Isolation.Reset(arena = null), keepLoaded = true)
+        assertTrue(noArena.none { it.command.startsWith("forceload") })
+    }
+
+    @Test
     @DisplayName("Arena can be disabled or resized")
     fun arena() {
         val off = commands(listOf(alice), Isolation.Reset(arena = null))
