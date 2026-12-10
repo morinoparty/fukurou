@@ -52,9 +52,9 @@ The fixture test `stamp-burst` in `ui/fixtures/artifacts/fukurou-paper-1.21.10` 
 
 ## Development
 
-Requirements: Node.js 20.19+ or 22.12+ and pnpm. `@morinoparty/chlorophyll-react` is published to the public npm registry, so installing needs no token.
+Requirements: Node.js 22.12+ and pnpm. `@morinoparty/chlorophyll-react` is published to the public npm registry, so installing needs no token.
 
-[`pnpm-workspace.yaml`](pnpm-workspace.yaml) allows Chlorophyll 0.5.0 despite pnpm's minimum release age and skips esbuild's postinstall (its binary comes from an optional dependency).
+[`pnpm-workspace.yaml`](pnpm-workspace.yaml) skips @parcel/watcher's postinstall (its binary comes from an optional dependency).
 
 ### Run
 
@@ -86,13 +86,13 @@ Commit the updated `ui/dist` together with the source change. The build:
 - inlines the CSS into that script (Vite injects it at startup), so there is no separate stylesheet to load;
 - is deterministic: two builds, also from different checkout paths, produce byte-identical files. CI rebuilds and fails if the committed `ui/dist` differs.
 
-The bundle is about 565 kB (161 kB gzip), of which about 112 kB is CSS. Most of the growth over the Tailwind version is Ark UI's tooltip machinery (zag + floating-ui) behind Chlorophyll's `Tooltip`.
+The bundle is about 578 kB (167 kB gzip), of which about 110 kB is CSS. Most of the growth over the Tailwind version is Ark UI's tooltip machinery (zag + floating-ui) behind Chlorophyll's `Tooltip`.
 
 ## Styling: Panda CSS and Chlorophyll
 
 [`panda.config.ts`](panda.config.ts) uses the presets `@pandacss/preset-base` and Chlorophyll's `createPreset({ brandColor: "mori", grayColor: stone, radius: "md" })`, with the class and variable prefix `fk`. `panda codegen --clean` writes the generated `styled-system/` (git-ignored; every script regenerates it), and the PostCSS plugin in [`postcss.config.cjs`](postcss.config.cjs) fills the `@layer` declaration in `src/index.css` with only the styles found in `src/` and in the Chlorophyll components the viewer uses.
 
-- The palette is `mori`: `colorPalette: "mori"` is set on `html` (so portalled tooltips get it too) and on the app root. Colors come from semantic tokens (`bg`, `bg.panel`, `fg`, `fg.muted`, `border`, `bg.error` / `fg.error`, `colorPalette.*`), never raw values.
+- The palette is `mori`: `colorPalette: "mori"` is set on `html` (so portalled tooltips get it too) and on the app root. Colors come from semantic tokens (`bg`, `bg.panel`, `fg`, `fg.muted`, `border`, `red.surface.muted` / `fg.error`, `colorPalette.*`), never raw values.
 - The viewer is light only, like Chlorophyll itself (`color-scheme: light`), even when the OS uses a dark theme.
 - Chlorophyll marks every recipe `staticCss: ["*"]`, so a `config:resolved` hook drops the recipes the viewer does not use (and the unused `umi` palette) to keep the CSS small.
 - Components come from [`src/chlorophyll.ts`](src/chlorophyll.ts), which imports each one from its own directory through the `chlorophyll-components/*` alias (Vite and `tsconfig.json`). The package's public entry points are barrels that also pull in three.js / skinview3d / react-three-fiber, and the package ships TypeScript sources, so the barrel would also type-check components we do not use under this project's stricter compiler options. Add new components to that file and their directory to `include` in `panda.config.ts`.

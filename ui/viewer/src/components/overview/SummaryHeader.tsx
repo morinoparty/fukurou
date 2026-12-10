@@ -20,9 +20,9 @@ const valueClass = css({ textStyle: "2xl", fontWeight: "semibold", fontVariantNu
 // 件数の色。0 件のときは強調しない（全部 passed のときに赤や黄色が目に入らないように）
 const TONES = {
   total: css({ color: "fg" }),
-  passed: css({ color: "fg.success" }),
+  passed: css({ color: "mori.fg" }),
   failed: css({ color: "fg.error" }),
-  error: css({ color: "fg.warning" }),
+  error: css({ color: "yellow.fg" }),
   skipped: css({ color: "fg.muted" }),
   zero: css({ color: "fg.muted" }),
 };

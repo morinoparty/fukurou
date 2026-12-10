@@ -21,22 +21,27 @@ export default defineConfig({
   exclude: [],
   jsxFramework: "react",
   outdir: "styled-system",
-  hooks: {
-    // プリセットを合成した後の設定から、使わないレシピと umi パレットのトークンを取り除く
-    "config:resolved": ({ config, utils }) => {
-      const unused = [
-        "theme.tokens.colors.umi",
-        "theme.semanticTokens.colors.umi",
-        ...Object.keys(config.theme?.recipes ?? {})
-          .filter((name) => !USED_RECIPES.includes(name))
-          .map((name) => `theme.recipes.${name}`),
-        ...Object.keys(config.theme?.slotRecipes ?? {})
-          .filter((name) => !USED_SLOT_RECIPES.includes(name))
-          .map((name) => `theme.slotRecipes.${name}`),
-      ];
-      return utils.omit(config, unused) as typeof config;
+  plugins: [
+    {
+      name: "drop-unused",
+      hooks: {
+        // プリセットを合成した後の設定から、使わないレシピと umi パレットのトークンを取り除く
+        "config:resolved": ({ config, utils }) => {
+          const unused = [
+            "theme.tokens.colors.umi",
+            "theme.semanticTokens.colors.umi",
+            ...Object.keys(config.theme?.recipes ?? {})
+              .filter((name) => !USED_RECIPES.includes(name))
+              .map((name) => `theme.recipes.${name}`),
+            ...Object.keys(config.theme?.slotRecipes ?? {})
+              .filter((name) => !USED_SLOT_RECIPES.includes(name))
+              .map((name) => `theme.slotRecipes.${name}`),
+          ];
+          return utils.omit(config, unused) as typeof config;
+        },
+      },
     },
-  },
+  ],
   globalCss: {
     html: {
       // Portal で body 直下に出る Tooltip なども mori パレットで描かれるよう、文書全体の既定にする

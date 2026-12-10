@@ -29,7 +29,7 @@ const testHead = css(stickyStyle, { bg: "bg.panel", fontWeight: "normal", vertic
 // 列見出し行の左端。thead の地色は半透明なので、パネルの白の上に重ねて下を流れる列が透けないようにする
 const cornerHead = css(stickyStyle, {
   bg: "bg.panel",
-  backgroundImage: "linear-gradient({colors.colorPalette.surface.subtle}, {colors.colorPalette.surface.subtle})",
+  backgroundImage: "linear-gradient({colors.colorPalette.surface}, {colors.colorPalette.surface})",
 });
 const testBox = css({ width: { base: "11rem", md: "20rem" } });
 const testName = css({

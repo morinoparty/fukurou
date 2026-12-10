@@ -18,7 +18,7 @@ import { useLightbox } from "../lightbox/LightboxContext";
 import { StatusBadge } from "../StatusBadge";
 
 // 失敗したステップは行ごと赤く、実行されなかったステップは文字を薄くする
-const failedRow = css({ bg: "bg.error", _hover: { bg: "bg.error" } });
+const failedRow = css({ bg: "red.surface.muted", _hover: { bg: "red.surface.muted" } });
 const skippedRow = css({ color: "fg.disabled" });
 
 const numberCell = css({
@@ -48,7 +48,7 @@ const repeatRail = css(railStyle, { bg: "border.emphasized" });
 
 // ブロックの見出し行（repeat の回・parallel）
 const blockCell = css({ position: "relative", bg: "bg.subtle" });
-const blockCellFailed = css({ position: "relative", bg: "bg.error" });
+const blockCellFailed = css({ position: "relative", bg: "red.surface.muted" });
 const blockHeadButton = css({
   display: "inline-flex",
   flexWrap: "wrap",
@@ -68,7 +68,7 @@ const blockKind = css({
   fontWeight: "semibold",
   textTransform: "uppercase",
   letterSpacing: "wide",
-  bg: "colorPalette.bg.subtle",
+  bg: "colorPalette.1",
   color: "colorPalette.fg",
 });
 const blockMeta = css({ fontSize: "xs", color: "fg.muted" });

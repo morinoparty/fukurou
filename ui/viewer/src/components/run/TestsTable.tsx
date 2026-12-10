@@ -7,7 +7,7 @@ import { Hint } from "../Hint";
 import { StatusBadge } from "../StatusBadge";
 
 // 失敗したテストは行ごと赤く、実行しなかったテストは文字を薄くする
-const failedRow = css({ bg: "bg.error", _hover: { bg: "bg.error" } });
+const failedRow = css({ bg: "red.surface.muted", _hover: { bg: "red.surface.muted" } });
 const skippedRow = css({ color: "fg.muted" });
 const numberCell = css({ fontVariantNumeric: "tabular-nums", color: "fg.muted", width: "1%" });
 const durationCell = css({ fontVariantNumeric: "tabular-nums", textAlign: "end", whiteSpace: "nowrap" });

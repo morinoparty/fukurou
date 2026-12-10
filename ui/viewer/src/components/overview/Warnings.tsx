@@ -1,11 +1,11 @@
 import { css } from "styled-system/css";
 
 const box = css({
-  bg: "bg.warning",
-  color: "fg.warning",
+  bg: "yellow.surface.muted",
+  color: "yellow.fg",
   borderWidth: "1px",
   borderStyle: "solid",
-  borderColor: "border.warning",
+  borderColor: "yellow.7",
   borderRadius: "panel",
   p: "3",
 });

@@ -24,7 +24,7 @@ const groupHeadStyle = css.raw({
   _focusVisible: { outlineStyle: "solid", outlineWidth: "2px", outlineColor: "colorPalette.focus.ring", outlineOffset: "-2px" },
 });
 const groupHead = css(groupHeadStyle);
-const groupHeadFailed = css(groupHeadStyle, { bg: "bg.error", color: "fg.error", _hover: { bg: "bg.error" } });
+const groupHeadFailed = css(groupHeadStyle, { bg: "red.surface.muted", color: "fg.error", _hover: { bg: "red.surface.muted" } });
 const phaseLabel = css({ fontWeight: "semibold" });
 const groupMeta = css({ fontSize: "xs", color: "fg.muted" });
 const chevron = css({

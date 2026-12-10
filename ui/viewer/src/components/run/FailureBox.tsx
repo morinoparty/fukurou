@@ -4,7 +4,7 @@ import { codeBlockStyle } from "../../styles";
 const box = css({
   mt: "6",
   p: "4",
-  bg: "bg.error",
+  bg: "red.surface.muted",
   color: "fg.error",
   borderWidth: "1px",
   borderStyle: "solid",
