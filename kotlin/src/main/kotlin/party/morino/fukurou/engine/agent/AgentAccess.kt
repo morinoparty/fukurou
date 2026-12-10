@@ -19,11 +19,14 @@ import party.morino.fukurou.engine.test.StepHost
 import party.morino.fukurou.error.AgentRequestException
 import party.morino.fukurou.error.FukurouException
 import party.morino.fukurou.error.HarnessTimeoutException
+import party.morino.fukurou.error.RemoteStackTrace
+import party.morino.fukurou.error.ServerAssertionError
 import party.morino.fukurou.error.ServerTaskException
 import party.morino.fukurou.error.ServerUnavailableException
 import party.morino.fukurou.error.SetupException
 import party.morino.fukurou.error.UnsupportedCapabilityException
 import party.morino.fukurou.event.ServerEvents
+import party.morino.fukurou.server.ServerBlock
 import party.morino.fukurou.spi.model.AgentEndpoint
 import party.morino.fukurou.state.BlockSnapshot
 import party.morino.fukurou.state.EntityQuery
@@ -259,9 +262,20 @@ internal class AgentAccess(
     /** エージェントの error を公開の例外に読み替える。 */
     private fun mapError(error: AgentErrorException, op: String, task: String?): Throwable = when (error.type) {
         "auth", "bad_request", "not_found" -> AgentRequestException(error.type, "$op: ${error.remoteMessage}")
-        "task_failed" -> ServerTaskException(task ?: op, error.exception, error.remoteMessage, error.stackTrace)
+        "task_failed" ->
+            if (op == OP_RUN) blockFailure(error) else ServerTaskException(task ?: op, error.exception, error.remoteMessage, error.stackTrace)
         "timeout" -> HarnessTimeoutException("the server did not run $op in time: ${error.remoteMessage}")
         else -> FukurouException("the fukurou agent failed on $op: ${error.type}: ${error.remoteMessage}", error)
+    }
+
+    /** run のブロックが投げたもの。AssertionError は AssertionError のまま投げ直し、eventually で再試行できるようにする。 */
+    private fun blockFailure(error: AgentErrorException): Throwable {
+        val stackTrace = error.stackTrace.orEmpty()
+        return if (error.assertion) {
+            ServerAssertionError(error.exception.orEmpty(), error.remoteMessage, stackTrace)
+        } else {
+            ServerTaskException(OP_RUN, error.exception, error.remoteMessage, stackTrace, RemoteStackTrace(stackTrace))
+        }
     }
 
     // --- 状態 --------------------------------------------------------------------
@@ -326,8 +340,7 @@ internal class AgentAccess(
 
     /** コンパニオンプラグインのタスクを実行する（execute / task）。戻り値が null なら JsonNull。 */
     suspend fun execute(task: String, args: JsonElement?, timeout: Duration): JsonElement {
-        // エージェントは timeoutMs を 1 ミリ秒〜1 日に限る（範囲外は bad_request）ので、送る前に同じ範囲で確かめる
-        require(timeout >= 1.milliseconds && timeout <= 1.days) { "timeout must be between 1ms and 1d, got $timeout" }
+        checkTimeout(timeout)
         requireAgent()
         return StepRunner.step(host, StepRunner.ON_SERVER, "execute", task) { _, _ ->
             val request = mapOf(
@@ -338,6 +351,32 @@ internal class AgentAccess(
             val result = call("execute", request, wait = timeout + grace, idempotent = false, task = task)
             (result as? JsonObject)?.get("value") ?: JsonNull
         }
+    }
+
+    /**
+     * ブロックを直列化して送り、サーバーのメインスレッドで動かす（run / ブロックを書いたクラス）。
+     *
+     * @param plugins テスト対象とその依存のプラグインの名前（この順にクラスを探す）
+     */
+    suspend fun <R> run(plugins: List<String>, timeout: Duration, block: ServerBlock<R>): R {
+        checkTimeout(timeout)
+        requireAgent()
+        val request = mapOf(
+            "block" to JsonPrimitive(BlockCodec.encode(block)),
+            "classpath" to JsonArray(BlockCodec.classpath.map(::JsonPrimitive)),
+            "plugins" to JsonArray(plugins.map(::JsonPrimitive)),
+            "timeoutMs" to JsonPrimitive(timeout.inWholeMilliseconds),
+        )
+        return StepRunner.step(host, StepRunner.ON_SERVER, OP_RUN, BlockCodec.writtenIn(block)) { _, _ ->
+            val result = call(OP_RUN, request, wait = timeout + grace, idempotent = false)
+            @Suppress("UNCHECKED_CAST")
+            BlockCodec.decode(result, block.javaClass.classLoader) as R
+        }
+    }
+
+    /** エージェントは timeoutMs を 1 ミリ秒〜1 日に限る（範囲外は bad_request）ので、送る前に同じ範囲で確かめる。 */
+    private fun checkTimeout(timeout: Duration) {
+        require(timeout >= 1.milliseconds && timeout <= 1.days) { "timeout must be between 1ms and 1d, got $timeout" }
     }
 
     // --- イベント ------------------------------------------------------------------
@@ -431,6 +470,9 @@ internal class AgentAccess(
     internal companion object {
         /** 状態の取得のアクション名。 */
         private const val QUERY = "query"
+
+        /** ブロックの実行の op とアクション名。ServerTaskException.task にもなる。 */
+        const val OP_RUN = "run"
 
         /** awaitTicks の上限（1 時間）。 */
         private const val MAX_TICKS = 72_000

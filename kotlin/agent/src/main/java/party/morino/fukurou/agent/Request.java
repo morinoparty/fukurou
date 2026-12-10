@@ -68,10 +68,16 @@ record Request(long id, String op, JsonObject body, long timeoutMs) {
 
     /** 必須の文字列の配列の引数（空は不可）。 */
     List<String> strings(String name) throws AgentException {
+        List<String> result = stringsOrEmpty(name);
+        if (result.isEmpty()) throw AgentException.badRequest("\"" + name + "\" must not be empty");
+        return result;
+    }
+
+    /** 必須の文字列の配列の引数（空でもよい）。 */
+    List<String> stringsOrEmpty(String name) throws AgentException {
         JsonElement value = body.get(name);
         if (value == null || !value.isJsonArray()) throw AgentException.badRequest("\"" + name + "\" must be an array of strings");
         JsonArray array = value.getAsJsonArray();
-        if (array.isEmpty()) throw AgentException.badRequest("\"" + name + "\" must not be empty");
         List<String> result = new ArrayList<>(array.size());
         for (JsonElement element : array) {
             if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {

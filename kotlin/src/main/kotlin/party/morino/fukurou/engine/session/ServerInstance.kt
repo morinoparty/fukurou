@@ -77,6 +77,7 @@ import party.morino.fukurou.server.CommandFailedError
 import party.morino.fukurou.server.CommandResponse
 import party.morino.fukurou.server.GameServer
 import party.morino.fukurou.server.Isolation
+import party.morino.fukurou.server.ServerBlock
 import party.morino.fukurou.server.ServerDefinition
 import party.morino.fukurou.server.ServerType
 import party.morino.fukurou.spi.Capabilities
@@ -558,6 +559,12 @@ internal class ServerInstance private constructor(
 
     override suspend fun execute(task: String, args: JsonElement?, timeout: Duration): JsonElement =
         agentAccess.execute(task, args, timeout)
+
+    override suspend fun <R> run(timeout: Duration, block: ServerBlock<R>): R {
+        // テスト対象のプラグインを先に探す。checkPlugins を通っているので、どれも有効
+        val names = plugins.orEmpty().sortedBy { it.role != PluginSetBuilder.UNDER_TEST }.mapNotNull { it.descriptorName }
+        return agentAccess.run(names, timeout, block)
+    }
 
     // --- ログ ------------------------------------------------------------------------
 

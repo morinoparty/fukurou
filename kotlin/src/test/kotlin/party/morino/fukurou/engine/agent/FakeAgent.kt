@@ -97,12 +97,13 @@ class FakeAgent(
         }
 
         /** 失敗の応答。 */
-        fun error(id: Long, type: String, message: String, exception: String? = null, stackTrace: String? = null) {
+        fun error(id: Long, type: String, message: String, exception: String? = null, stackTrace: String? = null, assertion: Boolean = false) {
             val error = buildJsonObject {
                 put("type", type)
                 put("message", message)
                 put("exception", exception?.let(::JsonPrimitive) ?: JsonNull)
                 put("stackTrace", stackTrace?.let(::JsonPrimitive) ?: JsonNull)
+                put("assertion", assertion)
             }
             sendLine(buildJsonObject { put("id", id); put("ok", false); put("error", error) }.toString())
         }

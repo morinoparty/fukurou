@@ -115,6 +115,14 @@ public interface GameServer : ForwardingAudience, AutoCloseable {
      */
     public suspend fun execute(task: String, args: JsonElement? = null, timeout: Duration = 30.seconds): JsonElement
 
+    /**
+     * block をサーバーのメインスレッドで動かし、戻り値を返す（run ステップ）。block の中では Bukkit API とテスト対象のプラグインのクラスを直接呼べる。
+     *
+     * 外の値はコピーで渡り、戻り値もコピーで返る（[ServerBlock]）。block が AssertionError を投げたら ServerAssertionError、
+     * それ以外は ServerTaskException。直列化できない値（テストクラスの this や Player）を使うと、送る前に IllegalArgumentException。
+     */
+    public suspend fun <R> run(timeout: Duration = 30.seconds, block: ServerBlock<R>): R
+
     /** ステップを phase=fixture / fixture=name で記録する。名前は ^[A-Za-z0-9][A-Za-z0-9_.-]*$。 */
     public suspend fun <T> fixture(name: String, block: suspend GameServer.() -> T): T
 

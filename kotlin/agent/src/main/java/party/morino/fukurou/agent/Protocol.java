@@ -88,6 +88,8 @@ final class Protocol {
         error.addProperty("message", failure.getMessage());
         error.addProperty("exception", failure.remote == null ? null : failure.remote.getClass().getName());
         error.addProperty("stackTrace", failure.remote == null ? null : stackTrace(failure.remote));
+        // run の失敗を、テストの側で AssertionError として投げ直すかの印
+        error.addProperty("assertion", failure.remote instanceof AssertionError);
         JsonObject response = new JsonObject();
         if (id == null) response.add("id", JsonNull.INSTANCE);
         else response.addProperty("id", id);
