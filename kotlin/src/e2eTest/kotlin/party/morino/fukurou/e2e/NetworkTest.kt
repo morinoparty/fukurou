@@ -4,7 +4,10 @@ import com.google.common.io.ByteStreams
 import net.kyori.adventure.key.Key
 import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
+import org.bukkit.entity.Pig
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -12,6 +15,7 @@ import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestMethodOrder
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.fail
 import party.morino.fukurou.eventually
@@ -95,6 +99,36 @@ class NetworkTest {
         assertSame(res, alice.currentServer)
         alice.give(Key.key("minecraft:diamond"))
         eventually { assertTrue(alice.state().inventory.any { it?.type == Key.key("minecraft:diamond") }, "diamond") }
+    }
+
+    @Test
+    @Order(5)
+    @DisplayName("inline server code and a plugin's HTTP server see the player move between the servers")
+    suspend fun `inline code and http across servers`(network: NetworkArena) {
+        val alice = network.alice
+        val name = alice.name
+        val res = network.server.backend("res")
+        val main = network.server.backend("main")
+        val api = main.http("api")
+        assertEquals("[]", eventually { api.get("/online") }.text)
+
+        // res で Alice の隣に豚を出す。この豚は移動しない
+        val pig = res.run {
+            val player = Bukkit.getPlayerExact(name)!!
+            player.world.spawn(player.location.add(2.0, 0.0, 0.0), Pig::class.java) { it.setAI(false) }.uniqueId
+        }
+        alice.switchTo("main")
+
+        assertEquals("""["Alice"]""", api.get("/online").text)
+        main.run {
+            assertNotNull(Bukkit.getPlayerExact(name), "Alice on main")
+            assertNull(Bukkit.getEntity(pig), "the pig on main")
+        }
+        res.run {
+            assertNull(Bukkit.getPlayerExact(name), "Alice on res")
+            assertNotNull(Bukkit.getEntity(pig), "the pig on res")
+        }
+        assertThrows<IllegalArgumentException> { res.http("api") }
     }
 
     /** プラグインと同じように、BungeeCord チャンネルでプロキシに転送を頼む。 */

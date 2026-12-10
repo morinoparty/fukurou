@@ -80,7 +80,7 @@ jobs:
         run: ./gradlew check
 
   agent:
-    # 本物の Paper（クライアントなし）でサーバー内エージェントの状態の取得・イベント・execute を確かめる。
+    # 本物の Paper（クライアントなし）でサーバー内エージェントの状態の取得・イベント・execute・run（InlineCodeTest）と、プラグインの HTTP サーバー（HttpTest）を確かめる。
     # サーバーの Java は fukurou が選ぶ（足りなければ Temurin をダウンロードする）ので、ここでは Java 21 だけを用意する
     name: Agent tests (Minecraft ${{ fromJSON(needs.versions.outputs.smoke)[0] }})
     needs: versions

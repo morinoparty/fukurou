@@ -1,5 +1,6 @@
 package party.morino.fukurou.e2e.companion;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -17,6 +18,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import org.bukkit.Bukkit;
 import org.bukkit.Keyed;
 import org.bukkit.NamespacedKey;
@@ -40,8 +42,8 @@ import party.morino.fukurou.agent.api.TaskContext;
  *   <li>{@code e2e:get-flag}: {@code {"key"?}}（または key の文字列、または null）の値を返す。無ければ null。
  * </ul>
  *
- * <p>config.yml に {@code http-port} があれば、127.0.0.1 のそのポートで HTTP サーバーも開く（HttpTest）。{@code GET /health} は
- * {@code {"status":"ok"}}、{@code POST /echo} は要求の本文を 201 で返す。
+ * <p>config.yml に {@code http-port} があれば、127.0.0.1 のそのポートで HTTP サーバーも開く（HttpTest・NetworkTest）。{@code GET /health} は
+ * {@code {"status":"ok"}}、{@code GET /online} はオンラインのプレイヤー名の配列、{@code POST /echo} は要求の本文を 201 で返す。
  */
 public final class FukurouE2eCompanionPlugin extends JavaPlugin {
     /** e2e:set-flag / e2e:get-flag の key の既定。 */
@@ -65,12 +67,7 @@ public final class FukurouE2eCompanionPlugin extends JavaPlugin {
         register("e2e:fail", context -> {
             throw new IllegalStateException("boom");
         });
-        register("e2e:online", context -> {
-            List<String> names = new ArrayList<>();
-            for (Player player : Bukkit.getOnlinePlayers()) names.add(player.getName());
-            names.sort(null);
-            return names;
-        });
+        register("e2e:online", context -> onlineNames());
         register("e2e:async", context -> {
             CompletableFuture<Integer> future = new CompletableFuture<>();
             Bukkit.getScheduler().runTask(this, () -> future.complete(Bukkit.getCurrentTick()));
@@ -121,8 +118,26 @@ public final class FukurouE2eCompanionPlugin extends JavaPlugin {
             throw new UncheckedIOException("could not open the HTTP server on port " + port, error);
         }
         http.createContext("/health", exchange -> reply(exchange, 200, "{\"status\":\"ok\"}".getBytes(StandardCharsets.UTF_8)));
+        http.createContext("/online", exchange -> reply(exchange, 200, onlineJson().getBytes(StandardCharsets.UTF_8)));
         http.createContext("/echo", exchange -> reply(exchange, 201, exchange.getRequestBody().readAllBytes()));
         http.start();
+    }
+
+    /** オンラインのプレイヤー名（名前の順）。 */
+    private static List<String> onlineNames() {
+        List<String> names = new ArrayList<>();
+        for (Player player : Bukkit.getOnlinePlayers()) names.add(player.getName());
+        names.sort(null);
+        return names;
+    }
+
+    /** オンラインのプレイヤー名の JSON の配列。HTTP のスレッドで呼ばれるので、メインスレッドで読む。 */
+    private String onlineJson() throws IOException {
+        try {
+            return new Gson().toJson(Bukkit.getScheduler().callSyncMethod(this, FukurouE2eCompanionPlugin::onlineNames).get());
+        } catch (InterruptedException | ExecutionException error) {
+            throw new IOException("could not read the online players", error);
+        }
     }
 
     private static void reply(HttpExchange exchange, int status, byte[] body) throws IOException {
