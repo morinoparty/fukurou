@@ -86,12 +86,8 @@ class TransferTest {
                 assertEquals(1, arrived.size, "horses beside Alice on main")
             }
         }
-        // 複製されていないこと。チャンクが読み込まれていないと null になるので、先に読み込む
-        val left = res.run {
-            val world = Bukkit.getWorlds().first()
-            world.getChunkAt(0, 0).load()
-            Bukkit.getEntity(UUID.fromString(horse)) != null
-        }
+        // 複製されていないこと。誰も居なくなった res でも、足場のチャンクは fukurou が読み込んだままにする（§4.3）
+        val left = res.run { Bukkit.getEntity(UUID.fromString(horse)) != null }
         assertFalse(left, "the horse is still on res")
         alice.screenshot("arrived")
     }
@@ -291,14 +287,14 @@ public class HttpConnectionError : AssertionError         // 接続の拒否・�
 ## 3. ラムダの直列化（実験の結果）
 
 Gradle 9.9.4・JDK 25 で小さなプロジェクトをコンパイルし、テストの JVM で直列化したラムダを**別の JVM**（JDK だけをクラスパスに持つ）で復元して呼んだ。
-クラスは `java.class.path` を `URLClassLoader` に渡して読ませた。Kotlin 2.4.20（fukurou）と 2.5.0（Tazuna）で、結果は下の表のすべてで同じだった。
+クラスは `java.class.path` を `URLClassLoader` に渡して読ませた。Kotlin 2.4.20（fukurou）と 2.5.0（Tazuna）で、結果は同じだった。2.4.20 では fukurou と同じ `languageVersion` 2.2 でも確かめた。
 
 | 確かめたこと | 結果 |
 | --- | --- |
 | コンパイラの出力 | `invokedynamic`（`LambdaMetafactory.altMetafactory`）と、テストクラスの `$deserializeLambda$`。ブロックごとのクラスファイルは無い |
 | `fun interface ServerBlock<out R> : Callable<…>, Serializable` | コンパイルできる。受け取る側は `Callable` にキャストするだけで呼べる |
 | `server.run { }` の解決 | メンバーが `kotlin.run` に勝つ。受け手が `GameServer` の関数の中の修飾しない `run { }` も同じ |
-| 捕まえた `val` | コピーされて動く。要求は 522〜896 バイト |
+| 捕まえた `val` | コピーされて動く。直列化した大きさはどれも 1 KB 未満 |
 | 捕まえた `var` | コピーされる。サーバーで 2、テスト側は 1 のまま |
 | `this` / `Serializable` でない物 | 送る側で `NotSerializableException: <クラス名>` |
 | トップレベルの関数・`object`・中の `map { }`・JUnit の `assertEquals` | サーバー側で動く。失敗は `AssertionFailedError` としてスタックトレースにテストの行番号つきで出る |
@@ -328,7 +324,7 @@ Gradle 9.9.4・JDK 25 で小さなプロジェクトをコンパイルし、テ�
 - 取得の形は Paper と同じ（`/versions/<版>/builds`、ダウンロードのキーは `server:default`）なので `PaperApi` の `projectUrl` と `PaperBuild` を使い回す。
 - `version = null` なら新しい版から順に見て、`channel` に合うビルドがある最初の版を使う。`Stable` では 4.3.1 になる。見つからなければ `SetupException`。`RECOMMENDED` は `PaperBuildPicker` が知らないので自動では選ばない（`version` と `build` を固定すれば使える）。
 - Java は fill の `/versions/<版>` の `java.version.minimum` を使う。`ServerPlatform` に `suspend fun requiredJava(): Int?`（既定は null で、今までどおり Mojang の値）を足し、`ServerJavaResolver` と `JavaCheck` はこの値を受け取る。無ければ Temurin 25 を今の仕組みがダウンロードする。バックエンドの Java はバックエンドごとに今までどおり決まる。
-- **対応していない Minecraft**: Velocity 4.3.1 が知る最後のプロトコルは 26.3（777）。知らない版のクライアントはログに残らずに切断されるので、参加の時間切れになる。このときの `HarnessTimeoutException` に「Velocity <版> が Minecraft <版> に対応していない可能性がある」と添える。
+- **対応していない Minecraft**: Velocity 4.3.1 が知る最後のプロトコルは 26.3（777）。ソースを読む限り、知らない版のクライアントはプロキシのログに残らずに切断されるので、参加の時間切れになる。このときの `HarnessTimeoutException` に「Velocity <版> が Minecraft <版> に対応していない可能性がある」と添える。
 
 ### 4.2 起動と停止
 
@@ -385,7 +381,7 @@ failover-on-unexpected-server-disconnect = false
 | `JoinCoordinator` | 接続先はプロキシの `joinAddress`、参加の行を見るのは入口のバックエンドのログ。生存確認は全サーバー。クライアントを 1 台ずつ起動するゲートは変えない。 |
 | `PlayerSession` | サーバー側の操作（`teleport`・`gamemode`・`op`・`deop`・`give`・`look`・`state`・`sendCommand`・Audience・ボスバー）の宛先を `currentServer` にする。呼ぶたびに決める。`leave` した状態を持つ。 |
 | `PlayerLocator`（新規） | 居場所を決める（下）。 |
-| `Resetter` | 計画をバックエンドごとに作る。入口には全員、ほかには空の参加者で `ResetPlanner.plan` を呼ぶ（空でも足場・エンティティ・時刻・天気は戻る）。画面の正規化と `settle` は全体で 1 回。 |
+| `Resetter` | 計画をバックエンドごとに作る。入口には全員、ほかには空の参加者で `ResetPlanner.plan` を呼ぶ（空でも足場・エンティティ・時刻・天気のコマンドは計画に入る）。誰も居ないサーバーでは足場のチャンクが読み込まれず `fill` が失敗しうるので、`plan` に `keepLoaded: Boolean = false` を足し、バックエンドでは true を渡す。true なら `VanillaResetPlanner` が計画の先頭に足場の範囲の `forceload add` を入れる（既に指定済みという応答は無視する）。Paper 1 台では false なので計画は変わらない。画面の正規化と `settle` は全体で 1 回。 |
 | `ServerInstance.prepareTest` | リセットの前に、入口に居ないプレイヤーを `/server <入口>` で戻す（ステップにしない）。戻れなければ今の dirty と同じく起動し直す。`leave` したままのプレイヤーも起動し直す。 |
 | `AudienceDispatcher` | プロキシ宛ては全プレイヤーへ、それぞれの `currentServer` の経路で送る。 |
 | `ServerLease` / `MemoryBudget` | 見積もりに全サーバーを足す（下）。リースは 1 ネットワークで 1 つのまま。 |
@@ -482,7 +478,7 @@ failover-on-unexpected-server-disconnect = false
 | 担当 | 単体（`check`） | 結合 |
 | --- | --- | --- |
 | A | `VelocityConfigTest`（toml）、`VelocityBuildTest`（保存した fill の応答から版とビルドを選ぶ）、`ForwardingConfigTest`（`paper-global.yml` の 3 通り）、`BackendSpecTest`（§2.1 の検査）、`PlayerLocatorTest`（移動・往復・途中・再参加のログ）、`NetworkInstanceTest`（偽のプラットフォームで、起動と停止の順・途中の失敗・ステップの記録先と接頭辞・1 台の死亡）、`MemoryBudgetTest` に 7,246 MB の例、`ServerLease` の片付けでバックエンドの run が残ること | `e2eTest` の `NetworkTest`: Paper 2 台 + Velocity + クライアント 1 台。`switchTo` の往復、プラグインの転送（`run` から `player.transfer` ではなく BungeeCord チャンネルの `Connect`）を `awaitServer` で待つ、移動後の `teleport` と `state`、`leave` / `rejoin`、テストの後に入口へ戻ること |
-| B | `ServerBlockTest`（直列化・`this` を捕まえたときのメッセージ）、`AgentAccessTest`（`FakeAgent` で値・`Unit`・`null`・2 種類の例外・切断） | `agentTest` の `InlineCodeTest`: ワールドの操作と値の取得、`Unit`、`AssertionError` と `eventually`、例外のスタックトレースの行番号、コンパニオンプラグインのクラスが同一であること、`Bukkit.isPrimaryThread()`、`object` の状態が残ること |
+| B | `ServerBlockTest`（直列化・`this` を捕まえたときのメッセージ）、`AgentAccessTest`（`FakeAgent` で値・`Unit`・`null`・2 種類の例外・切断） | `agentTest` の `InlineCodeTest`: ワールドの操作と値の取得、`Unit`、`AssertionError` と `eventually`、例外のスタックトレースの行番号、コンパニオンプラグインのクラスが同一であること（今ある `FukurouE2eCompanionPlugin` を `JavaPlugin.getPlugin` に渡して確かめるので、C のファイルは変えない）、`Bukkit.isPrimaryThread()`、`object` の状態が残ること |
 | C | `HttpTargetTest`（JDK の `HttpServer`。状態・ヘッダー・文字コード・JSON・接続の拒否・時間切れ）、`ServerFileTest`（重ねる順・`..` の拒否）、`PortTest`、`ResultSchemaTest` に `steps[].http`、記録にヘッダーが出ないこと | `agentTest` の `HttpTest`: コンパニオンプラグインが `file` で書いた設定のポートで HTTP サーバーを開き、`get` と `post` が記録される |
 
 - D の確認は、今の `SmokeTest`・`MultiServerTest`・`V3Test`・`AgentIntegrationTest` を**変えずに**通すこと。
@@ -508,13 +504,14 @@ A の担当が最初に作り、`check` を通してから B と C が分岐す�
 | `result/RunObserver.kt`・`result/model/step/HttpExchangeInfo.kt`・`StepResult.kt` | `httpExchanged`・`steps[].http` | C |
 | `schema/result.v2.json`・`ui/viewer/src/contract.ts`・`docs/contract.md` | `minecraft.server` と `steps[].http` の両方 | C |
 | `docs/usage.md` | 「Networks」「Inline server code」「HTTP and files」の空の節 | 節ごとに A / B / C |
-| `kotlin/build.gradle.kts`・`.github/workflows/ci.yml` | `agentTest` に `paper-api`（と `repo.papermc.io`）、`e2eTest` の alpha での除外 | A |
+| `spi/ServerPlatform.kt`・`spi/model/*` と、テスト側の `ServerApiTest`・`junit/fixture/platform/Fake*` | `requiredJava`・`leftPattern`・`forwarding`・`backends` の宣言と、それに合わせた偽物の更新 | A |
+| `kotlin/build.gradle.kts`・`.github/workflows/ci.yml` | `agentTest` に `paper-api`（と `repo.papermc.io`）と `project(":e2e-companion")`、`e2eTest` の alpha での除外 | A |
 
 ### 8.2 その後の持ち主
 
 | 担当 | ファイル（`engine/` などは `kotlin/src/main/kotlin/party/morino/fukurou/` の下） |
 | --- | --- |
-| A | 新規 `server/velocity/*`・`engine/velocity/*`・`engine/session/PlayerLocator.kt`。変更 `player/Player.kt`・`engine/session/*`・`engine/step/StepRunner.kt`・`engine/test/StepHost.kt`・`engine/audience/*`・`engine/boot/ServerBoot.kt`・`engine/boot/JavaCheck.kt`・`engine/java/ServerJavaResolver.kt`・`engine/paper/*`・`spi/ServerPlatform.kt`・`spi/model/*`・`junit/*`・`FukurouConfig.kt`、`e2eTest/**` |
+| A | 新規 `server/velocity/*`・`engine/velocity/*`・`engine/session/PlayerLocator.kt`。変更 `player/Player.kt`・`engine/session/*`・`engine/step/StepRunner.kt`・`engine/test/StepHost.kt`・`engine/audience/*`・`engine/boot/ServerBoot.kt`・`engine/boot/JavaCheck.kt`・`engine/java/ServerJavaResolver.kt`・`engine/paper/*`・`spi/ServerPlatform.kt`・`spi/model/*`・`junit/*`・`FukurouConfig.kt`、`README.md`、`e2eTest/**` |
 | B | `kotlin/agent/**`（新規 `CodeLoader.java`・`RunBlock.java`、変更 `Operations.java`・`Protocol.java`）、`engine/agent/*`・`server/ServerBlock.kt`・`error/ServerTaskException.kt`・`error/ServerAssertionError.kt`、`FakeAgent.kt`・`AgentAccessTest.kt`・`agentTest/**/InlineCodeTest.kt` |
 | C | `http/*`・`engine/http/*`・`engine/boot/ServerFileSet.kt`・`engine/process/FreePort.kt`・`result/**`・`schema/*`・`contract.ts`、`kotlin/e2e-companion/**`（HTTP サーバーを足す）・`agentTest/**/HttpTest.kt` |
 
@@ -558,6 +555,8 @@ A の担当が最初に作り、`check` を通してから B と C が分岐す�
 | 項目 | 担当 |
 | --- | --- |
 | 本物の Paper での `CodeLoader`（プラグインのクラスの同一性、`paper-plugin.yml` のプラグイン、Kotlin の重複）。実験の受け手は JDK だけの JVM だった | B |
+| 誰も居ないバックエンドで `forceload add` の直後の `fill` と `kill @e` が効くこと（エンティティの読み込みは遅れることがある） | A |
+| テスト 0 件の result.json が、ビューア・manifest の生成・`scripts/summarize-results.sh` を通ること（`summarize-results.sh` だけは読んで確かめた） | A |
 | 移動の直後のクライアントの入力。読み込み画面の間の T キーが失われるなら、`switchTo` で待つ条件を足す | A |
 | §4.2 の最小の `velocity.toml` と `paper-global.yml` を fukurou から起動すること | A |
 | Velocity が TERM で 60 秒を待たずに終わること | A |
