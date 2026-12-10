@@ -610,6 +610,14 @@ A server that cannot start (`SetupException` such as a missing EULA, a missing p
 
 This needs a Linux x86_64 machine. When any extension declares players, install the client tools: `xvfb`, `xdotool` and `x11-xserver-utils` (for `xmodmap`), plus the OpenGL/OpenAL libraries (`libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libopenal1` on Debian/Ubuntu; [`scripts/install-system-deps.sh`](../scripts/install-system-deps.sh) has the full list). fukurou starts its own Xvfb displays, so no X server or GPU is needed; set `LIBGL_ALWAYS_SOFTWARE=true` if your machine has a GPU driver that misbehaves under Xvfb. Extensions without players (state queries, events and `execute` only) need none of this, only Java.
 
+On NixOS, take the tools from `nix-shell` and point Vulkan at Mesa's software driver (clients before 26.3 render with OpenGL and are not covered by this). For example, one test class of this repository, from `kotlin/`:
+
+```sh
+VK_DRIVER_FILES=$(nix-build --no-out-link '<nixpkgs>' -A mesa)/share/vulkan/icd.d/lvp_icd.x86_64.json \
+  nix-shell -p xdotool xorg-server xmodmap --run \
+  "./gradlew e2eTest --tests '*V3Test' -Pfukurou.acceptEula=true -Pfukurou.minecraftVersion=26.3"
+```
+
 The results land in `fukurou-out/<run id>/` and the server, clients and caches in `.fukurou-work/` (relative to the test JVM's working directory, which for Gradle is the project directory). Add `-Pfukurou.keepWork=true` to keep the server directories, or `-Pfukurou.missingHost=skip` to skip the tests that need clients on a machine without the tools. To view the results, point the `ui` action's `build_manifest.py` at the output directory itself: `python3 ui/scripts/build_manifest.py --artifacts-dir <project dir>/fukurou-out --out site` from a checkout of this repository. Each `<run id>/` inside becomes one run. Do not pass the project directory: every other folder in it (`src/`, `build/`, `.fukurou-work/`, …) would show up as an errored run.
 
 ## Estimating `timeout-minutes`
