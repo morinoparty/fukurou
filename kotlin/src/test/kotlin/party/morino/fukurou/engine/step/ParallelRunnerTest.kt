@@ -1,5 +1,6 @@
 package party.morino.fukurou.engine.step
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -121,8 +122,20 @@ class ParallelRunnerTest {
         assertThrows<ServerUnavailableException> {
             runBlocking(StepScope(run)) {
                 val runner = ParallelRunner()
-                runner.lane { step("server", "list") { throw ServerUnavailableException("gone") } }
-                runner.lane { step("Bob", "wait") { delay(30.seconds) } }
+                // 始まる前に打ち切られたレーンはステップを残さないので、Bob のステップが始まってからサーバーを落とす
+                val waiting = CompletableDeferred<Unit>()
+                runner.lane {
+                    step("server", "list") {
+                        waiting.await()
+                        throw ServerUnavailableException("gone")
+                    }
+                }
+                runner.lane {
+                    step("Bob", "wait") {
+                        waiting.complete(Unit)
+                        delay(30.seconds)
+                    }
+                }
                 runner.run()
             }
         }
