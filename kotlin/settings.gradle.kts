@@ -13,7 +13,6 @@ pluginManagement {
 dependencyResolutionManagement {
     repositories {
         maven("https://maven-central.storage-download.googleapis.com/maven2/")
-        mavenCentral()
         maven("https://repo.papermc.io/repository/maven-public/") {
             name = "papermc"
             content {
@@ -22,6 +21,8 @@ dependencyResolutionManagement {
                 includeGroup("net.md-5")
             }
         }
+        // papermc より前に置くと、papermc にしか無いものを Maven Central にも問い合わせて 429 で失敗する
+        mavenCentral()
     }
 }
 rootProject.name = "fukurou"
