@@ -20,6 +20,7 @@ import org.junit.jupiter.api.io.TempDir
 import party.morino.fukurou.Fukurou
 import party.morino.fukurou.FukurouConfig
 import party.morino.fukurou.engine.client.PortableMc
+import party.morino.fukurou.engine.paper.capability.PaperPlayerCommands
 import party.morino.fukurou.engine.process.HostCheck
 import party.morino.fukurou.error.FukurouException
 import party.morino.fukurou.error.ServerUnavailableException
@@ -70,6 +71,9 @@ class NetworkInstanceTest {
 
     /** src/test/fake-client のスクリプトと共有するディレクトリ。 */
     private val state: Path = Path.of(System.getenv("FUKUROU_FAKE_CLIENT"))
+
+    /** op のコマンドと、そのときまでに起動したクライアントの数。 */
+    private val ops = CopyOnWriteArrayList<String>()
 
     private lateinit var fukurou: Fukurou
     private val originalProbe = HostCheck.probe
@@ -124,7 +128,7 @@ class NetworkInstanceTest {
         override fun openChannel(provisioned: Provisioned): CommandChannel? =
             if (type is ProxyType) null else FindingChannel(fake.openChannel(provisioned), runId.substringAfterLast('-'))
 
-        override fun bind(session: PlatformSession): Capabilities = if (type is ProxyType) Capabilities.EMPTY else Capabilities.of(Planner)
+        override fun bind(session: PlatformSession): Capabilities = if (type is ProxyType) Capabilities.EMPTY else Capabilities.of(Planner, PaperPlayerCommands)
 
         override val responseCheck = ResponseCheck { _, response -> response == MISSING }
 
@@ -137,6 +141,7 @@ class NetworkInstanceTest {
     /** "find <name>" に、そのプレイヤーが label に居なければバニラと同じ応答を返す経路。 */
     private inner class FindingChannel(private val fake: CommandChannel, private val label: String) : CommandChannel by fake {
         override suspend fun send(command: String): CommandResponse {
+            if (command.startsWith("op ")) ops += "$label: $command (${starts().size} clients started)"
             val player = command.removePrefix("find ")
             val missing = player != command && state.resolve("at-$player").readText().trim() != label
             return if (missing) CommandResponse(command, MISSING) else fake.send(command)
@@ -283,7 +288,7 @@ class NetworkInstanceTest {
         result(runId).getValue("tests").jsonArray.map { it.jsonObject }.associate { it.string("id") to it.string("status") }
 
     /** 偽のクライアントを起動した順。 */
-    private fun starts(): List<String> = state.resolve("starts").readLines()
+    private fun starts(): List<String> = state.resolve("starts").let { if (it.exists()) it.readLines() else emptyList() }
 
     @Test
     @DisplayName("a client that dies between tests is relaunched, and does not stop another player's return to the first server")
@@ -339,6 +344,30 @@ class NetworkInstanceTest {
         server.test("next") { assertEquals(listOf("Alice", "Alice"), starts()) }
         server.stop()
         assertEquals(mapOf("leaves-a-transfer-running" to "passed", "next" to "passed"), statuses("proxy-26.3-net-g"))
+    }
+
+    @Test
+    @DisplayName("op = true applies on every server before the player joins, without a reset and again on a fresh server")
+    fun declaredOp() = runBlocking {
+        val server = network("net-h").start()
+        val alice = server.join(PlayerProfile("Alice", op = true))
+        server.join(PlayerProfile("Bob"))
+        val joined = listOf("res: op Alice (0 clients started)", "main: op Alice (0 clients started)")
+        assertEquals(joined, ops)
+        server.test("rejoin") {
+            alice.leave()
+            alice.rejoin()
+        }
+        // op の一覧はサーバーに残っている
+        assertEquals(joined, ops)
+        server.stop()
+
+        val fresh = network("net-i", Isolation.FreshServer).start()
+        fresh.join(PlayerProfile("Alice", op = true))
+        fresh.test("first") {}
+        fresh.test("second") {}
+        assertEquals(listOf(3, 3, 4, 4), ops.drop(2).map { it.substringAfter('(').substringBefore(' ').toInt() })
+        fresh.stop()
     }
 
     private companion object {

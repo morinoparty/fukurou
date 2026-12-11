@@ -8,7 +8,7 @@ import java.util.Locale
  * 名前は ^[A-Za-z0-9_]{3,16}$ で、"server" は予約。
  *
  * @property name プレイヤー名（オフラインモードのユーザー名）
- * @property op リセットのたびに op にするか
+ * @property op 参加の前に op にするか。リセットのたびに op / deop をこれに合わせる
  * @property locale クライアントの言語。options.txt の lang（ja_JP → ja_jp）と Adventure の Identity.LOCALE に使う。
  *   言語と国の両方が要る（Locale.JAPAN、Locale.US、Locale.forLanguageTag("ja-JP") など）
  */

@@ -325,6 +325,7 @@ class StampArena : GameServerExtension() {
 
 - One subclass = one independent server = one `result.json`. Every test class that registers it (with `@ExtendWith(StampArena::class)` or a static `@JvmField @RegisterExtension` field) shares the running server. `FukurouClassOrderer` (in `junit-platform.properties`) runs the classes that share a server one after another.
 - `player(name, op, locale)` declares a player. Names match `^[A-Za-z0-9_]{3,16}$` and `server` is reserved. The property returns the joined `Player` of the current session (it stays valid across a fresh server).
+- `op = true` ops the player before they join, in every isolation mode and on every server of a network, so they are op from their join event on.
 - `locale` (default `Locale.US`) is the client's language: it is written to the client's `options.txt` as `lang` (`Locale.JAPAN` → `ja_jp`) and is the player's Adventure `Identity.LOCALE`. It needs a language and a country (`Locale.JAPAN`, `Locale.forLanguageTag("ja-JP")`; `Locale.JAPANESE` is rejected). Text the client translates itself — join/leave messages, vanilla command feedback, item names — appears in that language in the client log, so write `awaitChat` patterns for it. `Fukurou.player(name, op, locale)` takes the same argument.
 - A test method can take the extension (`arena: StampArena`) as a parameter, and the `GameServer` when exactly one fukurou extension is registered on the class. With several extensions, take the extensions and use `arena.server`. `Player` is not injected.
 - `server` is also available as `arena.server`.
@@ -420,7 +421,7 @@ class TravelTest {
 | --- | --- |
 | `Isolation.Reset(arena = Arena(32, 24), gamemode = GameMode.SURVIVAL, settle = 2.seconds, spawns = emptyMap(), normalizeView = true)` (default) | Teleports the players to their spawn slot (`spawns[name]`, or a fixed slot by join order), fills the arena (`size` x `size` around the origin, `height` from the ground; at most 32768 blocks; `null` leaves blocks alone) with air, re-lays the ground, removes non-player entities, sets the time to noon and the weather to clear, clears each player's inventory, effects, XP and title, sets the game mode and spawn point, ops or de-ops them, waits `settle`, and (with `normalizeView`) clears the chat with F3+D and returns the view to first person. The reset is recorded in `tests[].reset`, not as steps. |
 | `Isolation.FreshServer` | Stops the server and starts a new session (new world) before every test. Clients are relaunched, not reinstalled. |
-| `Isolation.None` | Nothing. |
+| `Isolation.None` | Nothing. What a test changes (op, inventory, position) stays. |
 
 `@FreshServer` on a test restarts the server before that test only (a session that has not run a test yet is already fresh and is kept). A client that was left mid-action (keys held, a screen open) by a test that did not pass is relaunched before the next test.
 

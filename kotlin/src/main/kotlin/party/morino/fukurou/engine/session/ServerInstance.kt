@@ -89,6 +89,7 @@ import party.morino.fukurou.spi.Capability
 import party.morino.fukurou.spi.CommandChannel
 import party.morino.fukurou.spi.PlatformSession
 import party.morino.fukurou.spi.ServerPlatform
+import party.morino.fukurou.spi.capability.PlayerCommands
 import party.morino.fukurou.spi.capability.PluginSupport
 import party.morino.fukurou.spi.capability.ResetPlanner
 import party.morino.fukurou.spi.capability.WorldCommands
@@ -515,6 +516,7 @@ internal class ServerInstance private constructor(
         val player = playerSession(profile)
         if (player in joined) return player
         try {
+            if (profile.op) grantOp(profile.name)
             JoinCoordinator.join(this, player)
         } catch (error: Throwable) {
             if (error is CancellationException || isShuttingDown()) throw error
@@ -524,6 +526,23 @@ internal class ServerInstance private constructor(
             throw error
         }
         return player
+    }
+
+    /**
+     * 参加の前に op にする。参加のイベントから op で、リセットの無い隔離でも効く。
+     *
+     * op の一覧はサーバーのディレクトリに残るので、leave / rejoin や起動し直しでは送り直さない（テストが呼んだ deop も残る）。
+     * 新しいサーバー（FreshServer）では全員がもう一度 join を通る。
+     */
+    private suspend fun grantOp(name: String) {
+        for (target in playable) {
+            val calls = target.capability(PlayerCommands::class)?.op(name)
+                ?: throw UnsupportedCapabilityException(target.type.id, "PlayerCommands")
+            for (call in calls) {
+                val response = target.send(call.command).text
+                if (target.platform.responseCheck.isError(call, response)) throw CommandFailedError(call.command, response, target.resultId)
+            }
+        }
     }
 
     /** 宣言順に 1 人ずつ参加させる（同時に起動すると CPU を取り合い、読み込みが大幅に遅くなるため）。 */
