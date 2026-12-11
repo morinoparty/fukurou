@@ -132,7 +132,11 @@ function RunGroupSection({ group, index, failuresFirst, showHeading }: RunGroupS
   const headingId = `run-group-${index}`;
   const grid =
     group.tests.length === 0 ? (
-      <p className={css({ color: "fg.muted" })}>None of these runs has a readable result.</p>
+      <p className={css({ color: "fg.muted" })}>
+        {group.runs.some(supportedResult)
+          ? "No tests are recorded on this server. Tests of a proxy network are listed under its proxy."
+          : "None of these runs has a readable result."}
+      </p>
     ) : (
       <StatusGrid group={group} tests={ordered} label={showHeading ? `Tests of ${name} by Minecraft version` : "Tests by Minecraft version"} />
     );

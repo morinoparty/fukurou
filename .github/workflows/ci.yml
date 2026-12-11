@@ -80,7 +80,7 @@ jobs:
         run: ./gradlew check
 
   agent:
-    # 本物の Paper（クライアントなし）でサーバー内エージェントの状態の取得・イベント・execute・run（InlineCodeTest）と、プラグインの HTTP サーバー（HttpTest）を確かめる。
+    # 本物の Paper（クライアントなし）でサーバー内エージェントの状態の取得・イベント・execute・run（InlineCodeTest）、プラグインの HTTP サーバー（HttpTest）、Velocity の後ろの 2 台（NetworkAgentTest）を確かめる。
     # サーバーの Java は fukurou が選ぶ（足りなければ Temurin をダウンロードする）ので、ここでは Java 21 だけを用意する
     name: Agent tests (Minecraft ${{ fromJSON(needs.versions.outputs.smoke)[0] }})
     needs: versions
@@ -218,7 +218,7 @@ jobs:
   e2e:
     # 本物の Paper と Minecraft クライアントで e2eTest（SmokeTest、2 台同時の MultiServerTest、
     # エージェント経由の状態・イベント・execute と入力を組み合わせる V3Test、
-    # Velocity の後ろの 2 台を移動する NetworkTest（stable のときだけ））を、
+    # Velocity の後ろの 2 台を移動する NetworkTest と、3 台に 2 人が分かれる NetworkPlayersTest（どちらも stable のときだけ））を、
     # 利用者と同じルートのアクション（uses: ./）で実行する。最新の stable と最新の alpha（同じなら 1 つ）
     name: e2e (Minecraft ${{ matrix.minecraft-version }}, ${{ matrix.paper-channel }})
     needs: versions
