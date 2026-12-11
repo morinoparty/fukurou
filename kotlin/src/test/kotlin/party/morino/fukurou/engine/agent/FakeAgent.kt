@@ -49,20 +49,21 @@ class FakeAgent(
     var hellos: Int = 0
         private set
 
-    init {
-        Thread.ofPlatform().daemon().name("fake-agent-accept").start {
-            while (!server.isClosed) {
-                val socket = runCatching { server.accept() }.getOrNull() ?: break
-                val connection = Connection(socket)
-                connections += connection
-                Thread.ofPlatform().daemon().name("fake-agent-conn").start { connection.serve() }
-            }
+    /** 接続を受け付けるスレッド。 */
+    private val acceptor: Thread = Thread.ofPlatform().daemon().name("fake-agent-accept").start {
+        while (!server.isClosed) {
+            val socket = runCatching { server.accept() }.getOrNull() ?: break
+            val connection = Connection(socket)
+            connections += connection
+            Thread.ofPlatform().daemon().name("fake-agent-conn").start { connection.serve() }
         }
     }
 
     /** 待ち受けをやめる（張られた接続はそのまま）。 */
     fun stopListening() {
         server.close()
+        // close の後も、accept 中のスレッドが抜けるまでは新しい接続を受け付けてしまう
+        acceptor.join()
     }
 
     /** 待ち受けとすべての接続を閉じる。 */
