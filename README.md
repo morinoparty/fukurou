@@ -39,7 +39,7 @@ repositories {
 testing.suites.register<JvmTestSuite>("gameTest") {
     useJUnitJupiter("6.0.0") // fukurou needs JUnit 6
     dependencies {
-        implementation("com.github.morinoparty:fukurou:v3.0.0") // an exact tag; JitPack caches the first build of a tag forever
+        implementation("com.github.morinoparty:fukurou:v3.0.1") // an exact tag; JitPack caches the first build of a tag forever
     }
     targets.configureEach {
         testTask.configure {
@@ -324,7 +324,7 @@ depend: [FukurouAgent, Stamp]
 // companion plugin build.gradle.kts
 dependencies {
     compileOnly("io.papermc.paper:paper-api:1.20.4-R0.1-SNAPSHOT")
-    compileOnly("com.github.morinoparty:fukurou:v3.0.0") // the API classes (Java 17 bytecode); never shade them
+    compileOnly("com.github.morinoparty:fukurou:v3.0.1") // the API classes (Java 17 bytecode); never shade them
 }
 java { disableAutoTargetJvm() } // only if this project compiles for Java 17: fukurou's Gradle metadata says JVM 21
 ```
