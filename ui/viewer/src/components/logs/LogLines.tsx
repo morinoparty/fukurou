@@ -37,10 +37,10 @@ const rowStyle = css.raw({
 
 // 重要度ごとの行の見た目。error / warn は地色と左の線で強調し、チャット行はごく薄く色を付ける
 const LEVEL_ROW: Record<LogLevel, string> = {
-  error: css(rowStyle, { bg: "bg.error", color: "fg.error", borderLeftColor: "border.error" }),
-  warn: css(rowStyle, { bg: "bg.warning", color: "fg.warning", borderLeftColor: "border.warning" }),
+  error: css(rowStyle, { bg: "red.surface.muted", color: "fg.error", borderLeftColor: "border.error" }),
+  warn: css(rowStyle, { bg: "yellow.surface.muted", color: "yellow.fg", borderLeftColor: "yellow.7" }),
   // チャット行は情報扱い。bg.info だと error / warn と同じ強さになるので、一段薄い面の色にする
-  chat: css(rowStyle, { bg: "blue.surface.subtle", color: "fg", borderLeftColor: "border.info" }),
+  chat: css(rowStyle, { bg: "blue.surface", color: "fg", borderLeftColor: "blue.7" }),
   // 行番号の列を sticky にしているので、横スクロールしたときに下の文字が透けないよう地色を塗る
   plain: css(rowStyle, { bg: "bg.panel", color: "fg" }),
 };

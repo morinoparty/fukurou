@@ -8,6 +8,7 @@ import party.morino.fukurou.error.SetupException
 import party.morino.fukurou.player.PlayerProfile
 import party.morino.fukurou.plugin.PluginSource
 import party.morino.fukurou.result.model.enums.SessionKind
+import party.morino.fukurou.server.velocity.ProxyType
 import java.nio.file.Path
 import kotlin.time.Duration
 
@@ -44,6 +45,17 @@ public class ServerDefinition internal constructor(
     /** テスト 1 件の期限。 */
     internal val testTimeout: Duration = spec.testTimeout
 
+    /**
+     * プロキシの後ろのサーバー（短い label → 定義、宣言順）。プレイヤーはプロキシが持つので宣言しない。
+     * 隔離とテストの期限はネットワーク全体のものを写す（バックエンドの result.json の suite に載る）。
+     */
+    internal val backends: Map<String, ServerDefinition> = spec.backends.mapValues { (short, backend) ->
+        backend.label = "$label-$short"
+        backend.isolation = isolation
+        backend.testTimeout = testTimeout
+        ServerDefinition(fukurou, backend, emptyList())
+    }
+
     /** サーバーの -Xmx。 */
     internal val serverHeap: String = spec.serverHeap
 
@@ -56,12 +68,22 @@ public class ServerDefinition internal constructor(
     /** 最初にコピーするディレクトリ。 */
     internal val serverFiles: List<Path> = spec.serverFileDirectories.toList()
 
+    /** 起動前に書くファイル（パス to 中身、宣言順）。 */
+    internal val files: List<Pair<String, String>> = spec.files.toList()
+
+    /** プラグインが開くポート（名前 → 番号）。 */
+    internal val ports: Map<String, Int> = spec.ports.toMap()
+
     init {
         // label は run id とディレクトリ名に使うので、build_manifest の規則に合わない値は起動前に弾く
         if (!LABEL.matches(label) || label.length > MAX_LABEL_LENGTH) {
             throw SetupException(
                 "server label '$label' must be kebab case (${LABEL.pattern}) and at most $MAX_LABEL_LENGTH characters",
             )
+        }
+        if (type is ProxyType) {
+            if (backends.isEmpty()) throw SetupException("$label is a ${type.id} proxy without servers; declare at least one with backend(\"lobby\") { }")
+            if (plugins.isNotEmpty()) throw SetupException("fukurou does not install plugins on the ${type.id} proxy; declare them inside backend { }")
         }
     }
 

@@ -59,7 +59,7 @@ export function PluginsTable({ plugins }: PluginsTableProps) {
 
 /** enabled は確認前に失敗すると null になるので、3通りで表示する */
 function EnabledLabel({ enabled }: { enabled: boolean | null }) {
-  if (enabled === true) return <span className={css({ color: "fg.success", fontWeight: "semibold" })}>yes</span>;
+  if (enabled === true) return <span className={css({ color: "mori.fg", fontWeight: "semibold" })}>yes</span>;
   if (enabled === false) return <span className={css({ color: "fg.error", fontWeight: "semibold" })}>no</span>;
   return <span className={css({ color: "fg.muted" })}>unknown</span>;
 }

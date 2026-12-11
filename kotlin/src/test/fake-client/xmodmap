@@ -1,0 +1,4 @@
+#!/bin/sh
+# 偽の xmodmap。チャットに使うキーだけの表。
+echo "keycode  28 = t T t T"
+echo "keycode  36 = Return"

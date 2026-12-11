@@ -4,7 +4,7 @@ import java.net.InetSocketAddress
 import java.nio.file.Path
 
 /**
- * PortableMC の引数（runner/client.py:105 の _command）。純粋。
+ * PortableMC の引数。純粋。
  *
  * @property executable PortableMC の実行ファイル
  * @property mainDir 共有の Minecraft キャッシュ（--main-dir）
@@ -30,8 +30,9 @@ internal data class ClientLaunchCommand(
         // 機械向けの出力にして、ログに進捗バーの制御文字が混ざらないようにする
         addAll(listOf("--output", "machine", "--main-dir", mainDir.toAbsolutePath().toString()))
         addAll(listOf("start", version, "--mc-dir", clientDir.toAbsolutePath().toString()))
-        // 複数クライアントを同じランナーで動かすため、ヒープは控えめにする
-        add("--jvm-arg=-Xms512M,-Xmx$heap")
+        // 複数クライアントを同じランナーで動かすため、ヒープは控えめにする。
+        // 26.4 以降のクライアントは CPU の Vulkan（lavapipe）を既定で飛ばすので、使うよう指定する（前の版は無視する）
+        add("--jvm-arg=-Xms512M,-Xmx$heap,-Drenderpearl.vulkan.allowcpudevice=true")
         addAll(listOf("--resolution", ClientOptions.RESOLUTION, "--username", username))
         // java を指定したときだけ PortableMC の選ぶ JVM を上書きする
         java?.let { addAll(listOf("--jvm", if (it.toString().contains('/')) it.toAbsolutePath().toString() else it.toString())) }

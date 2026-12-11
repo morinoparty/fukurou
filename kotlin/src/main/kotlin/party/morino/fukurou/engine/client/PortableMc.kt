@@ -10,16 +10,16 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 
-/** バニラクライアントの起動に使う PortableMC の取得（runner/portablemc.py）。 */
+/** バニラクライアントの起動に使う PortableMC の取得。 */
 internal object PortableMc {
     /** PortableMC はバージョンとチェックサムを固定し、改ざんされたバイナリを実行しないようにする。 */
-    const val VERSION: String = "5.0.4"
+    const val VERSION: String = "5.0.6"
 
     /** リリースのアーカイブ名。 */
     const val ARCHIVE: String = "portablemc-$VERSION-linux-x86_64-gnu.tar.gz"
 
     /** アーカイブの sha256。 */
-    const val SHA256: String = "b14d2dff5191dabf90414562820ffdddfb5ee1acf692729782b4691d55b7b4f8"
+    const val SHA256: String = "9b55d0d75b4e5a30d697109869a301009c5927883d34746ce212605e8a61ecad"
 
     /** ダウンロード元。 */
     const val URL: String = "https://github.com/theorzr/portablemc/releases/download/v$VERSION/$ARCHIVE"
@@ -27,12 +27,12 @@ internal object PortableMc {
     /** アーカイブ内の実行ファイルの名前。 */
     private const val EXECUTABLE = "portablemc"
 
-    /** toolsDir の下の実行ファイルの置き場所（<toolsDir>/portablemc-5.0.4/portablemc）。 */
+    /** toolsDir の下の実行ファイルの置き場所（<toolsDir>/portablemc-5.0.6/portablemc）。 */
     fun executable(toolsDir: Path): Path = toolsDir.resolve("portablemc-$VERSION").resolve(EXECUTABLE)
 
     /**
      * PortableMC をダウンロード・チェックサム検証・展開し、実行ファイルのパスを返す。
-     * 同じ toolsDir を使う他のテストや JVM と重ならないよう、<toolsDir>/.portablemc-5.0.4 のロックの下で行う。
+     * 同じ toolsDir を使う他のテストや JVM と重ならないよう、<toolsDir>/.portablemc-5.0.6 のロックの下で行う。
      */
     suspend fun ensure(toolsDir: Path, downloader: Downloader = Downloader()): Path {
         val executable = executable(toolsDir)

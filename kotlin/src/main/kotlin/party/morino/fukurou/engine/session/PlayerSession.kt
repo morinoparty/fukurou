@@ -5,6 +5,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import net.kyori.adventure.bossbar.BossBar
 import net.kyori.adventure.chat.ChatType
 import net.kyori.adventure.chat.SignedMessage
@@ -32,18 +33,22 @@ import party.morino.fukurou.engine.log.LogWindow
 import party.morino.fukurou.engine.log.WindowedLogView
 import party.morino.fukurou.engine.step.StepRunner
 import party.morino.fukurou.engine.test.TestRun
+import party.morino.fukurou.engine.x11.HeldInput
 import party.morino.fukurou.engine.x11.KeycodeResolver
 import party.morino.fukurou.engine.x11.MinecraftWindow
 import party.morino.fukurou.engine.x11.VirtualDisplay
 import party.morino.fukurou.error.ClientDiedException
 import party.morino.fukurou.error.FukurouException
+import party.morino.fukurou.error.HarnessTimeoutException
 import party.morino.fukurou.error.InputException
+import party.morino.fukurou.error.ServerUnavailableException
 import party.morino.fukurou.error.UnsupportedCapabilityException
 import party.morino.fukurou.log.LogMark
 import party.morino.fukurou.log.LogMatch
 import party.morino.fukurou.log.LogView
 import party.morino.fukurou.player.Chord
 import party.morino.fukurou.player.KeySym
+import party.morino.fukurou.player.MouseButton
 import party.morino.fukurou.player.Perspective
 import party.morino.fukurou.player.Player
 import party.morino.fukurou.player.PlayerProfile
@@ -55,6 +60,7 @@ import party.morino.fukurou.spi.capability.AudienceCommands
 import party.morino.fukurou.spi.capability.CommandEcho
 import party.morino.fukurou.spi.capability.PlayerCommands
 import party.morino.fukurou.spi.model.CommandCall
+import party.morino.fukurou.state.PlayerSnapshot
 import party.morino.fukurou.world.GameMode
 import party.morino.fukurou.world.Location
 import java.net.InetSocketAddress
@@ -71,13 +77,13 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /**
- * 参加済みのプレイヤー（Player の実装、runner/player_session.py の移植）。
+ * 参加済みのプレイヤー（Player の実装）。
  *
  * 専用の仮想ディスプレイとクライアントを持つ。クライアントを起動し直しても同じインスタンスのまま中身を付け替えるので、
  * テストが持っている参照は古くならない。入力（キー・文字・チャット・撮影）はプレイヤーごとの Mutex で直列にし、
  * 2 つのレーンからの打鍵が混ざらないようにする。
  *
- * @property server 参加したサーバー
+ * @property server 参加したサーバー（ネットワークではプロキシ）
  * @property profile 参加前の宣言
  * @property client クライアントのプロセス
  * @property display 専用の仮想ディスプレイ
@@ -95,10 +101,17 @@ internal class PlayerSession(
     override val uuid: UUID = OfflineUuid.of(profile.name)
 
     /** Adventure の pointers。 */
-    private val pointers: Pointers = PlayerPointers.of(profile.name, uuid)
+    private val pointers: Pointers = PlayerPointers.of(profile.name, uuid, profile.locale)
 
     /** 入力を直列にするロック。 */
     private val input = Mutex()
+
+    /** 押したままのキーとボタン（テストの終わりに releaseHeldInput が離す）。 */
+    private val held = HeldInput()
+
+    /** 最後に送ったキーかクリック。処理されたと分かったら null。 */
+    @Volatile
+    private var lastInput: InputMark? = null
 
     /** インストール（portablemc --dry）を 1 回にするロック。 */
     private val installLock = Mutex()
@@ -122,6 +135,15 @@ internal class PlayerSession(
     @Volatile
     var running: Boolean = false
         private set
+
+    /** leave でサーバーから抜けているか。 */
+    @Volatile
+    var away: Boolean = false
+        private set
+
+    /** 最後に居場所が 1 台に決まったサーバー。 */
+    @Volatile
+    private var lastServer: ServerInstance = server.entry
 
     /** 今の起動の latest.log の窓。起動し直すと付け替える。 */
     @Volatile
@@ -155,7 +177,7 @@ internal class PlayerSession(
         }
     }
 
-    /** 専用ディスプレイを起動し、その上でクライアントを起動してサーバーへ参加させる（player_session.py:70 start）。 */
+    /** 専用ディスプレイを起動し、その上でクライアントを起動してサーバーへ参加させる。 */
     suspend fun launch(address: InetSocketAddress) {
         // 前の起動のディスプレイ番号が再利用されうるので、キーマップを読み直させる
         val displayName = display.start()
@@ -165,6 +187,8 @@ internal class PlayerSession(
         launches++
         running = true
         window = null
+        // 新しいクライアントは何も押していない
+        held.clear()
         perspective.reset()
     }
 
@@ -172,9 +196,11 @@ internal class PlayerSession(
     fun joined() {
         clientLogPath = ArtifactLayout.sessionClientLog(server.sessionIndex, name, launches)
         logWindow = LogWindow(client.latestLog)
+        away = false
+        lastServer = server.entry
     }
 
-    /** クライアントとディスプレイを止める（player_session.py:132 stop）。 */
+    /** クライアントとディスプレイを止める。 */
     suspend fun shutdown() {
         if (!running && !client.isAlive && !display.isAlive) return
         val displayName = runCatching { display.display }.getOrNull()
@@ -184,15 +210,23 @@ internal class PlayerSession(
             display.stop(DISPLAY_GRACE)
             displayName?.let(KEYCODES::invalidate)
             window = null
+            // 止めたクライアントのキーは押されていない
+            held.clear()
             running = false
         }
     }
 
-    /** 起動し直すべき理由（クライアントの死亡）。生きていれば null。 */
-    fun deathReason(): String? = (runCatching { client.checkAlive() }.exceptionOrNull() as? ClientDiedException)?.message
+    /** クライアントが死んでいれば ClientDiedException。leave で止めたものは死亡と数えない。 */
+    fun checkAlive() {
+        if (!away) client.checkAlive()
+    }
+
+    /** 起動し直すべき理由（クライアントの死亡か、leave したまま）。どちらでもなければ null。 */
+    fun deathReason(): String? =
+        if (away) "the player left and did not rejoin" else (runCatching { client.checkAlive() }.exceptionOrNull() as? ClientDiedException)?.message
 
     /**
-     * クライアントを止めてログを回収し、起動し直して参加を待つ（session.py:168-178 relaunch）。
+     * クライアントを止めてログを回収し、起動し直して参加を待つ。
      */
     suspend fun relaunch() {
         shutdown()
@@ -201,15 +235,193 @@ internal class PlayerSession(
         JoinCoordinator.join(server, this)
     }
 
-    /** ウィンドウ。最初の呼び出し（と起動し直した後）は現れるまで待つ（player_session.py:123）。 */
+    // --- サーバー間の移動（ネットワーク） ------------------------------------------------------
+
+    /** 今居るサーバー。移動の途中では最後に居た場所。 */
+    override val currentServer: ServerInstance
+        get() {
+            // 1 台だけなら、ログを見るまでもない
+            if (server.backends.isEmpty()) return server
+            PlayerLocator.settled(server.playable) { it.hasPlayer(name) }?.let { lastServer = it }
+            return lastServer
+        }
+
+    /** サーバー側の操作の宛先。呼ぶたびに決める。 */
+    private fun here(): ServerInstance {
+        requirePresent()
+        return currentServer
+    }
+
+    /** leave した後の操作なら投げる。 */
+    private fun requirePresent() {
+        check(!away) { "$name left the server; call rejoin()" }
+    }
+
+    /** /server <label> を送り、移動が終わるまで待つ（switch_server）。 */
+    override suspend fun switchTo(label: String, timeout: Duration): Unit = switchTo(server.backend(label), timeout, server::checkLiveness)
+
+    /** switchTo の本体。liveness は移動を待つ間に確かめる生存。 */
+    private suspend fun switchTo(target: ServerInstance, timeout: Duration, liveness: () -> Unit) {
+        inputStep("switch_server", target.shortLabel) { run ->
+            if (isOnlyOn(target)) return@inputStep
+            // プロキシのコマンドはバックエンドのログに出ないので、sendCommand ではなく移動そのものを待つ
+            typeChat(run, "/server ${target.shortLabel}")
+            awaitArrival(target, timeout, liveness)
+        }
+    }
+
+    /** 移動が終わるまで待つ（await_server）。 */
+    override suspend fun awaitServer(label: String, timeout: Duration) {
+        val target = server.backend(label)
+        requirePresent()
+        StepRunner.step(server, name, "await_server", label) { _, _ -> awaitArrival(target, timeout) }
+    }
+
+    /** target だけがプレイヤーを参加中と見なしているか。 */
+    private fun isOnlyOn(target: ServerInstance): Boolean = PlayerLocator.settled(server.playable) { it.hasPlayer(name) } === target
+
+    /** テストの前に居るべき場所（入口のサーバー）に居るか。1 台だけなら常に true。 */
+    fun isAtEntry(): Boolean = server.backends.isEmpty() || isOnlyOn(server.entry)
+
+    /** target に着くまで待つ。時間切れは AssertionError（プラグインが移さなかった、など）。 */
+    private suspend fun awaitArrival(target: ServerInstance, timeout: Duration, liveness: () -> Unit = server::checkLiveness) {
+        waitFor(timeout, { isOnlyOn(target) }, liveness) {
+            AssertionError("$name did not reach ${target.shortLabel} within $timeout; $name is on ${currentServer.shortLabel}")
+        }
+        awaitClientReady(target, liveness)
+    }
+
+    /**
+     * target に居るクライアントが入力を受け付けるまで待つ。参加・再参加・サーバーの移動のどれもここを通る。
+     *
+     * 参加の行はクライアントの読み込み画面より先に出て、その間の入力は失われる。読み込み画面を閉じたクライアントが送る
+     * パケットをエージェントで待つ。それを送らない 1.21.3 以前とエージェントの無いサーバーでは、決まった時間だけ待つ。
+     */
+    suspend fun awaitClientReady(target: ServerInstance, liveness: () -> Unit) {
+        lastInput = null
+        if (target.agentAccess.clientSignals(name) == null) {
+            delay(CLIENT_LOAD)
+            return
+        }
+        val deadline = TimeSource.Monotonic.markNow() + CLIENT_LOAD_TIMEOUT
+        while (true) {
+            // 居なくなった（すぐにキックされた・移された）なら、待つものは無い
+            val signals = target.agentAccess.clientSignals(name)
+                ?: return server.warn("$name left ${target.shortLabel} before the client finished loading")
+            if (signals.loaded) return
+            liveness()
+            if (deadline.hasPassedNow()) {
+                throw HarnessTimeoutException("$name's client did not finish loading the world on ${target.resultId} within $CLIENT_LOAD_TIMEOUT")
+            }
+            delay(SIGNAL_POLL)
+        }
+    }
+
+    /** 今までに送ったキーとクリックの位置を覚える。入力を送った直後に呼ぶ。 */
+    private suspend fun markInput() {
+        val here = currentServer
+        lastInput = InputMark(here, here.agentAccess.clientSignals(name)?.ticks, TimeSource.Monotonic.markNow())
+    }
+
+    /**
+     * 最後のキーかクリックをクライアントが処理し終えるまで待つ（済んでいれば待たない）。
+     *
+     * 文字は入力欄にフォーカスがあるときにしか届かず、フォーカスはクリックを処理するか、T の次の tick で
+     * チャット欄を開くまで移らない。描画が詰まると 1 フレームが 1 秒を超えるので、時間ではなくクライアントの tick を数える。
+     */
+    private suspend fun awaitInputProcessed() {
+        val mark = lastInput ?: return
+        lastInput = null
+        var ticks = mark.ticks
+        while (true) {
+            // 数えられない（古い版・エージェントなし・途中でサーバーを離れた）なら、決まった時間だけ待つ
+            val signals = if (ticks == null) null else mark.server.agentAccess.clientSignals(name)
+            if (ticks == null || signals == null) return delay(INPUT_SETTLE - mark.at.elapsedNow())
+            // 参加し直すと 0 から数え直しになる
+            if (signals.ticks < ticks) ticks = signals.ticks
+            if (signals.ticks - ticks >= INPUT_TICKS) return
+            server.checkLiveness()
+            if (mark.at.elapsedNow() > INPUT_TIMEOUT) {
+                throw InputException("$name's client did not process the last key press or click within $INPUT_TIMEOUT")
+            }
+            delay(SIGNAL_POLL)
+        }
+    }
+
+    /** 条件が成り立つまで、サーバーとクライアントの生存（liveness）を確かめながら待つ。 */
+    private suspend fun waitFor(
+        timeout: Duration,
+        condition: () -> Boolean,
+        liveness: () -> Unit = server::checkLiveness,
+        failure: () -> Throwable,
+    ) {
+        val deadline = TimeSource.Monotonic.markNow() + timeout
+        while (!runInterruptible(Dispatchers.IO) { condition() }) {
+            if (deadline.hasPassedNow()) throw failure()
+            liveness()
+            delay(LOCATION_POLL)
+        }
+    }
+
+    /** クライアントを止め、居たサーバーのログに退出が出るまで待つ（leave）。 */
+    override suspend fun leave() {
+        val from = here()
+        StepRunner.step(server, name, "leave", from.shortLabel) { _, _ ->
+            input.withLock {
+                // 止めたクライアントを死亡と数えないよう、止める前に印を付ける
+                away = true
+                shutdown()
+            }
+            waitFor(LEAVE_TIMEOUT, { !from.hasPlayer(name) }) {
+                HarnessTimeoutException("${from.resultId} did not log that $name left within $LEAVE_TIMEOUT")
+            }
+        }
+    }
+
+    /** クライアントを起動し直し、入口のサーバーに参加する（rejoin）。 */
+    override suspend fun rejoin() {
+        check(away) { "$name has not left the server; call leave() first" }
+        StepRunner.step(server, name, "rejoin", server.entry.shortLabel) { _, _ ->
+            server.relaunchDuringTest(this)
+        }
+    }
+
+    /**
+     * テストの前に入口のサーバーへ戻す（テストの外なので harness.log にだけ残る）。
+     *
+     * @return 戻れず、クライアントを起動し直すべき理由。入口に居れば null
+     * @throws ServerUnavailableException サーバーが終わっている（起動し直しても戻れない）
+     */
+    suspend fun returnToEntry(): String? {
+        if (isAtEntry()) return null
+        return try {
+            // ほかのプレイヤーのクライアントの死亡は、その人の番に扱う
+            switchTo(server.entry, RETURN_TIMEOUT) {
+                server.checkServersAlive()
+                checkAlive()
+            }
+            null
+        } catch (error: ServerUnavailableException) {
+            throw error
+        } catch (error: AssertionError) {
+            error.message
+        } catch (error: FukurouException) {
+            // クライアントの死亡、入力の失敗、ウィンドウが見つからない、など
+            error.message
+        }
+    }
+
+    /** ウィンドウ。最初の呼び出し（と起動し直した後）は現れるまで待つ。 */
     private suspend fun window(timeout: Duration = server.definition.joinTimeout): MinecraftWindow =
         window ?: MinecraftWindow.waitFor(display.display, KEYCODES, timeout).also { window = it }
 
     // --- 入力（xdotool） -------------------------------------------------------------
 
     /** 入力のステップ。記録し、プレイヤーの入力のロックを取ってから本体を実行する。 */
-    private suspend fun <T> inputStep(action: String, label: String, body: suspend (TestRun?) -> T): T =
-        StepRunner.step(server, name, action, label, inputPlayer = name) { run, _ -> input.withLock { body(run) } }
+    private suspend fun <T> inputStep(action: String, label: String, body: suspend (TestRun?) -> T): T {
+        requirePresent()
+        return StepRunner.step(server, name, action, label, inputPlayer = name) { run, _ -> input.withLock { body(run) } }
+    }
 
     /** キーを 1 回押す（press_key）。 */
     override suspend fun pressKey(key: KeySym) {
@@ -217,6 +429,7 @@ internal class PlayerSession(
             // passed で終わらなければ画面が開いたままかもしれない
             run?.touched?.add(name)
             window().pressKey(key)
+            markInput()
             if (key == KeySym.F5) perspective.pressed()
         }
     }
@@ -226,41 +439,49 @@ internal class PlayerSession(
         inputStep(ACTION_PRESS_KEY, chord.toString()) { run ->
             run?.touched?.add(name)
             window().pressChord(chord)
+            markInput()
         }
     }
 
-    /** 文字列を入力する（type_text）。 */
+    /** 最後のキーかクリックが処理されるのを待ち、文字列を入力する（type_text）。 */
     override suspend fun typeText(text: String) {
         inputStep("type_text", text) { run ->
             run?.touched?.add(name)
-            window().typeText(text)
+            val current = window()
+            awaitInputProcessed()
+            current.typeText(text)
         }
     }
 
-    /** T でチャット欄を開き、0.5 秒待って入力し、Return で送る（chat）。 */
+    /** T でチャット欄を開き、開くのを待って入力し、Return で送る（chat）。 */
     override suspend fun chat(text: String) {
-        inputStep("chat", text) { run ->
-            // 最後まで送れれば画面は残らない。途中で失敗するとチャット欄が開いたままなので、その間だけ touched にする
-            val alreadyTouched = run?.touched?.contains(name) ?: true
-            run?.touched?.add(name)
-            val current = window()
-            current.pressKey(KeySym.T)
-            // チャット欄が開く前に入力すると先頭の文字が欠ける
-            delay(CHAT_OPEN_WAIT)
-            current.typeText(text)
-            current.pressKey(KeySym.ENTER)
-            if (!alreadyTouched) run?.touched?.remove(name)
-        }
+        inputStep("chat", text) { run -> typeChat(run, text) }
+    }
+
+    /** チャット欄を開いて text を送る。呼び出し側が入力のロックを持っている前提。 */
+    private suspend fun typeChat(run: TestRun?, text: String) {
+        // 最後まで送れれば画面は残らない。途中で失敗するとチャット欄が開いたままなので、その間だけ touched にする
+        val alreadyTouched = run?.touched?.contains(name) ?: true
+        run?.touched?.add(name)
+        val current = window()
+        current.pressKey(KeySym.T)
+        // チャット欄が開く前に入力すると、先頭の文字か全体が失われる。開いたかを確かめずに送り直すと 2 回実行されうる
+        markInput()
+        awaitInputProcessed()
+        current.typeText(text)
+        current.pressKey(KeySym.ENTER)
+        if (!alreadyTouched) run?.touched?.remove(name)
     }
 
     /** チャット欄からコマンドを送り、種類の CommandEcho が返すサーバーログの行を待つ。 */
     override suspend fun sendCommand(command: String, timeout: Duration): LogMatch {
         val stripped = command.removePrefix("/")
-        val echo = server.capability(CommandEcho::class) ?: throw UnsupportedCapabilityException(server.type.id, "CommandEcho")
+        val current = here()
+        val echo = current.capability(CommandEcho::class) ?: throw UnsupportedCapabilityException(current.type.id, "CommandEcho")
         // 送信前に印を付け、同じテストの前のコマンドの行に一致しないようにする
-        val mark = server.mark()
+        val mark = current.mark()
         chat("/$stripped")
-        return server.awaitLog(echo.issuedCommand(name, stripped), timeout, mark)
+        return current.awaitLog(echo.issuedCommand(name, stripped), timeout, mark)
     }
 
     /** F5 を必要な回数押して視点を合わせる（1 回 1 ステップ）。 */
@@ -268,8 +489,163 @@ internal class PlayerSession(
         repeat(this.perspective.pressesTo(perspective)) { pressKey(KeySym.F5) }
     }
 
+    // --- 押したままの入力とマウス（v3 設計 §2.2） ----------------------------------------
+
+    /** キーを押したままにする（press_key、label は "w down"）。テストの終わりまでに離さなければ releaseHeldInput が離す。 */
+    override suspend fun keyDown(key: KeySym) {
+        inputStep(ACTION_PRESS_KEY, "${key.keysym} down") { run ->
+            // 押したままのキーは画面や移動の状態を残すので、passed で終わらなければ起動し直す
+            run?.touched?.add(name)
+            val current = window()
+            // 送信に失敗しても押されているかもしれないので、送る前に記録する（ウィンドウが無ければ何も押していない）
+            held.keyPressed(key)
+            current.keyDown(key)
+        }
+    }
+
+    /** 押したままのキーを離す（press_key、label は "w up"）。 */
+    override suspend fun keyUp(key: KeySym) {
+        inputStep(ACTION_PRESS_KEY, "${key.keysym} up") { _ ->
+            window().keyUp(key)
+            // 離せたときだけ記録から消す（失敗したものはテストの終わりにもう一度離す）
+            held.keyReleased(key)
+        }
+    }
+
+    /** キーを duration の間押し続ける（hold_key、label は "w 2s"）。待ちはステップの期限で打ち切られ、必ず離す。 */
+    override suspend fun holdKey(key: KeySym, duration: Duration) {
+        require(duration.isPositive()) { "holdKey duration must be positive (got $duration)" }
+        heldStep(ACTION_HOLD_KEY, "${key.keysym} ${StepRunner.seconds(duration)}s", duration,
+            press = { current ->
+                held.keyPressed(key)
+                current.keyDown(key)
+            },
+            release = { current ->
+                current.keyUp(key)
+                held.keyReleased(key)
+            },
+        )
+    }
+
     /**
-     * テストの前にチャットの HUD を消し（F3+D）、視点を一人称へ戻す（player_session.py:95-107）。ベストエフォートで記録しない。
+     * keys を順に押し（press_key "w down"）、block を実行し、最後に逆の順で離す（press_key "w up"）。
+     * block の間は入力のロックを持たないので、block から同じプレイヤーへ入力できる（歩きながらジャンプなど）。
+     * 離すのは例外・取り消しでも NonCancellable で行い、離せなかったキーはテストの終わりに releaseHeldInput が離す。
+     */
+    override suspend fun <T> holding(keys: List<KeySym>, block: suspend () -> T): T {
+        require(keys.isNotEmpty()) { "holding needs at least one key" }
+        val pressed = mutableListOf<KeySym>()
+        return HeldInput.releasingAfter(release = { HeldInput.releaseEach(pressed.asReversed()) { keyUp(it) } }) {
+            for (key in keys) {
+                // 押し始めたものは送信に失敗しても離す対象にする
+                pressed += key
+                keyDown(key)
+            }
+            block()
+        }
+    }
+
+    /** マウスをウィンドウの座標へ動かす（mouse_move、label は "640,360"）。 */
+    override suspend fun mouseMove(x: Int, y: Int) {
+        // 引数の誤りはステップを記録する前に知らせる
+        MinecraftWindow.checkPoint(x, y)
+        inputStep(ACTION_MOUSE_MOVE, "$x,$y") { _ -> window().mouseMove(x, y) }
+    }
+
+    /** 今のカーソルの位置でクリックする（click、label は "left"）。 */
+    override suspend fun click(button: MouseButton) {
+        inputStep(ACTION_CLICK, button.label) { run ->
+            // クリックで画面が開くことがある
+            run?.touched?.add(name)
+            window().click(button)
+            markInput()
+        }
+    }
+
+    /** (x, y) へ動かしてクリックする（mouse_move と click の 2 ステップ）。 */
+    override suspend fun click(x: Int, y: Int, button: MouseButton) {
+        MinecraftWindow.checkPoint(x, y)
+        mouseMove(x, y)
+        click(button)
+    }
+
+    /** ボタンを duration の間押し続ける（hold_mouse、label は "left 1.5s"）。待ちはステップの期限で打ち切られ、必ず離す。 */
+    override suspend fun holdMouse(button: MouseButton, duration: Duration) {
+        require(duration.isPositive()) { "holdMouse duration must be positive (got $duration)" }
+        heldStep(ACTION_HOLD_MOUSE, "${button.label} ${StepRunner.seconds(duration)}s", duration,
+            press = { current ->
+                held.buttonPressed(button)
+                current.mouseDown(button)
+            },
+            release = { current ->
+                current.mouseUp(button)
+                held.buttonReleased(button)
+            },
+        )
+    }
+
+    /** ホイールを回す（scroll、label は "3"）。正で下、負で上。 */
+    override suspend fun scroll(steps: Int) {
+        require(steps != 0) { "scroll steps must not be 0" }
+        inputStep(ACTION_SCROLL, steps.toString()) { _ -> window().scroll(steps) }
+    }
+
+    /** ホットバーのスロット（0〜8）を数字キーで選ぶ（press_key、label は "1"〜"9"）。 */
+    override suspend fun selectHotbar(slot: Int) {
+        require(slot in 0 until HOTBAR_KEYS.size) { "hotbar slot must be 0..${HOTBAR_KEYS.size - 1} (got $slot)" }
+        pressKey(HOTBAR_KEYS[slot])
+    }
+
+    /**
+     * テストの終わりに、押したままのキーとボタンを離す（finishTest から）。ステップにはせず、投げない。
+     *
+     * ウィンドウがまだ無い・入力のロックが取れない（置き去りのレーンが持っている）・xdotool が失敗したときは、
+     * 押したままかもしれないので dirty にし、次のテストの前にクライアントを起動し直させる。
+     */
+    suspend fun releaseHeldInput() {
+        val problem = held.releaseAtEnd(window, input, RELEASE_TIMEOUT) ?: return
+        server.warn("$name: could not release held keys or buttons: $problem")
+        server.dirty.putIfAbsent(name, DIRTY_HELD_INPUT_REASON)
+    }
+
+    /**
+     * 押し続けるステップ（hold_key / hold_mouse）。press → delay(duration) → release。
+     * 押すときと離すときだけ入力のロックを取り、待ちの間は持たない。離すのは例外・取り消し・期限でも NonCancellable で行う。
+     */
+    private suspend fun heldStep(
+        action: String,
+        label: String,
+        duration: Duration,
+        press: suspend (MinecraftWindow) -> Unit,
+        release: suspend (MinecraftWindow) -> Unit,
+    ) {
+        requirePresent()
+        StepRunner.step(server, name, action, label, inputPlayer = name) { run, _ ->
+            run?.touched?.add(name)
+            var current: MinecraftWindow? = null
+            // 離すのは NonCancellable なので、置き去りのレーンがロックを持ち続けても止まらないよう RELEASE_TIMEOUT で打ち切る。
+            // 打ち切ったら記録が残り、テストの終わりの releaseHeldInput がもう一度離す（だめなら dirty）
+            val releaseOnce: suspend () -> Unit = {
+                current?.let { found ->
+                    // 取り消しの例外にすると呼び出し元の取り消しと区別できないので、入力の失敗にする
+                    withTimeoutOrNull(RELEASE_TIMEOUT) { input.withLock { release(found) } }
+                        ?: throw InputException("$name: could not take the input lock to release $label within $RELEASE_TIMEOUT")
+                }
+            }
+            HeldInput.releasingAfter(release = releaseOnce) {
+                input.withLock {
+                    val found = window()
+                    current = found
+                    press(found)
+                }
+                // ステップの withTimeout がテストの期限で打ち切る
+                delay(duration)
+            }
+        }
+    }
+
+    /**
+     * テストの前にチャットの HUD を消し（F3+D）、視点を一人称へ戻す。ベストエフォートで記録しない。
      */
     suspend fun normalizeView() {
         try {
@@ -292,15 +668,17 @@ internal class PlayerSession(
         // ファイル名とビューアのパスになるので、テストの id と同じ規則に限る
         require(ResultIds.TEST_ID.matches(name)) { "screenshot name '$name' must match ${ResultIds.TEST_ID.pattern}" }
         require(name != FAILURE_SCREENSHOT) { "'$FAILURE_SCREENSHOT' is reserved for the screenshot taken when a test fails" }
+        requirePresent()
         return StepRunner.step(server, this.name, "screenshot", name, inputPlayer = this.name, screenshotOf = { it.artifactPath }) { run, stepId ->
             checkNotNull(run) { "screenshot($name) needs a running test; call it inside server.test { } or a JUnit test" }
-            run.claimScreenshot(this.name, name, checkNotNull(stepId))
-            input.withLock { capture(run, name, stepId, server.definition.joinTimeout) }
+            // eventually / awaitUntil の試行（stepId が null）では撮り直しを許し、そのブロックのステップに結びつける
+            val owner = StepRunner.claimScreenshot(run, this.name, name, stepId)
+            input.withLock { capture(run, name, owner, server.definition.joinTimeout) }
         }
     }
 
     /**
-     * 失敗時の撮影（suite_run.py:562-584）。ウィンドウは短い時間（10 秒）だけ待ち、ステップにはしない。
+     * 失敗時の撮影。ウィンドウは短い時間（10 秒）だけ待ち、ステップにはしない。
      *
      * @param stepId 失敗したステップの仮 id
      */
@@ -323,10 +701,10 @@ internal class PlayerSession(
         }
         server.log("$name: saved $relative (${width}x$height)")
         server.observer.screenshotTaken(run.testId, ScreenshotInfo(name, shotName, relative, width, height), stepId)
-        return Screenshot(name, shotName, destination, relative, width, height)
+        return Screenshot(name, shotName, destination, relative, width, height).also { it.origin = server }
     }
 
-    /** 新しい PNG が現れ、書き込みが終わる（サイズが変わらなくなる）まで待つ（player_session.py:139-151）。 */
+    /** 新しい PNG が現れ、書き込みが終わる（サイズが変わらなくなる）まで待つ。 */
     private suspend fun waitForNewPng(directory: Path, before: Set<Path>): Path {
         val deadline = TimeSource.Monotonic.markNow() + SCREENSHOT_TIMEOUT
         while (deadline.hasNotPassedNow()) {
@@ -353,11 +731,11 @@ internal class PlayerSession(
 
     /** PlayerCommands の能力。 */
     private fun commands(): PlayerCommands =
-        server.capability(PlayerCommands::class) ?: throw UnsupportedCapabilityException(server.type.id, "PlayerCommands")
+        server.entry.capability(PlayerCommands::class) ?: throw UnsupportedCapabilityException(server.entry.type.id, "PlayerCommands")
 
     /** 指定の位置へテレポートする。 */
     override suspend fun teleport(location: Location) {
-        server.executeCalls(commands().teleport(name, location))
+        here().executeCalls(commands().teleport(name, location))
     }
 
     /** 座標を指定してテレポートする。 */
@@ -367,23 +745,31 @@ internal class PlayerSession(
 
     /** ゲームモードを変える。 */
     override suspend fun gamemode(mode: GameMode) {
-        server.executeCalls(commands().gamemode(name, mode))
+        here().executeCalls(commands().gamemode(name, mode))
     }
 
     /** op にする。 */
     override suspend fun op() {
-        server.executeCalls(commands().op(name))
+        here().executeCalls(commands().op(name))
     }
 
     /** op を外す。 */
     override suspend fun deop() {
-        server.executeCalls(commands().deop(name))
+        here().executeCalls(commands().deop(name))
     }
 
     /** アイテムを与える。 */
     override suspend fun give(item: Key, count: Int) {
-        server.executeCalls(commands().give(name, item, count))
+        here().executeCalls(commands().give(name, item, count))
     }
+
+    /** 位置を変えずに向きを変える（サーバー側の回転）。 */
+    override suspend fun look(yaw: Float, pitch: Float) {
+        here().executeCalls(commands().rotate(name, yaw, pitch))
+    }
+
+    /** サーバーから見た状態（エージェント）。 */
+    override suspend fun state(): PlayerSnapshot = here().agentAccess.player(name)
 
     // --- クライアントログの照合 -----------------------------------------------------------
 
@@ -420,7 +806,7 @@ internal class PlayerSession(
 
     /** 種類の AudienceCommands で計画し、送って記録する。 */
     private fun audience(method: String, plan: (AudienceCommands) -> List<CommandCall>) {
-        AudienceDispatcher.dispatch(server, method, plan)
+        AudienceDispatcher.dispatch(here(), method, plan)
     }
 
     /** 対応するコマンドが無い操作。Adventure の契約（何もしない）と違い、黙って捨てずに投げる。 */
@@ -510,12 +896,12 @@ internal class PlayerSession(
 
     /** bossbar add / set。 */
     override fun showBossBar(bar: BossBar) {
-        server.bossBars.show(bar, name)
+        here().bossBars.show(bar, name)
     }
 
     /** bossbar set players / remove。 */
     override fun hideBossBar(bar: BossBar) {
-        server.bossBars.hide(bar, name)
+        here().bossBars.hide(bar, name)
     }
 
     /** プレイヤーの位置で鳴らす。 */
@@ -588,6 +974,15 @@ internal class PlayerSession(
     /** 表示用。 */
     override fun toString(): String = "Player($name on ${server.resultId})"
 
+    /**
+     * 送った入力の位置。
+     *
+     * @property server 送ったときに居たサーバー
+     * @property ticks 送った直後までに終わっていたクライアントの tick。数えられなければ null
+     * @property at 送った時刻
+     */
+    private class InputMark(val server: ServerInstance, val ticks: Long?, val at: TimeSource.Monotonic.ValueTimeMark)
+
     /** 生成と定数。 */
     companion object {
         /** キーコードの表（ディスプレイごとにキャッシュし、ディスプレイを起動し直したら読み直す）。 */
@@ -599,10 +994,52 @@ internal class PlayerSession(
         /** press_key の action。 */
         private const val ACTION_PRESS_KEY = "press_key"
 
-        /** チャット欄が開くまで待つ時間（player_session.py:91）。 */
-        private val CHAT_OPEN_WAIT: Duration = 500.milliseconds
+        /** hold_key の action。 */
+        private const val ACTION_HOLD_KEY = "hold_key"
 
-        /** 撮影の待ちの上限（player_session.py:116）。 */
+        /** mouse_move の action。 */
+        private const val ACTION_MOUSE_MOVE = "mouse_move"
+
+        /** click の action。 */
+        private const val ACTION_CLICK = "click"
+
+        /** hold_mouse の action。 */
+        private const val ACTION_HOLD_MOUSE = "hold_mouse"
+
+        /** scroll の action。 */
+        private const val ACTION_SCROLL = "scroll"
+
+        /** ホットバーのスロット 0〜8 を選ぶ数字キー。 */
+        private val HOTBAR_KEYS: List<KeySym> = listOf(
+            KeySym.DIGIT_1, KeySym.DIGIT_2, KeySym.DIGIT_3, KeySym.DIGIT_4, KeySym.DIGIT_5,
+            KeySym.DIGIT_6, KeySym.DIGIT_7, KeySym.DIGIT_8, KeySym.DIGIT_9,
+        )
+
+        /** テストの終わりに押したままの入力を離す待ちの上限（xdotool 2 回分）。 */
+        private val RELEASE_TIMEOUT: Duration = 30.seconds
+
+        /** 押したままの入力を離せなかったプレイヤーを起動し直す理由。 */
+        const val DIRTY_HELD_INPUT_REASON: String = "keys or mouse buttons held by the previous test could not be released"
+
+        /** クライアントの tick を数えられないときに、キーとクリックが処理されるまで待つ時間。 */
+        private val INPUT_SETTLE: Duration = 500.milliseconds
+
+        /**
+         * 入力の後に数えるクライアントの tick。クライアントは 1 フレームに 1 回入力を読み、最大 10 tick を進める。
+         * 入力の直前に始まったフレームの 10 tick と、数え始めに届く途中だった 1 tick の後の tick は、必ず入力を読んだ後のもの。
+         */
+        private const val INPUT_TICKS = 12
+
+        /** クライアントが入力を処理するまで待つ上限。 */
+        private val INPUT_TIMEOUT: Duration = 60.seconds
+
+        /** クライアントの状態を確かめる間隔。 */
+        private val SIGNAL_POLL: Duration = 50.milliseconds
+
+        /** クライアントが読み込み画面を閉じるまで待つ上限。クライアント自身は 30 秒で諦めて閉じる。 */
+        private val CLIENT_LOAD_TIMEOUT: Duration = 60.seconds
+
+        /** 撮影の待ちの上限。 */
         private val SCREENSHOT_TIMEOUT: Duration = 15.seconds
 
         /** 撮影の待ちの間隔。 */
@@ -611,10 +1048,22 @@ internal class PlayerSession(
         /** 書き込みが終わったと見なすまでサイズが変わらない時間。 */
         private val SCREENSHOT_STABLE: Duration = 500.milliseconds
 
-        /** クライアントを止める猶予（client.py:103）。 */
+        /** 居場所を確かめる間隔。 */
+        private val LOCATION_POLL: Duration = 250.milliseconds
+
+        /** クライアントが読み込みの終わりを知らせないときの、参加の行から読み込み画面が閉じるまでの待ち。待たないと /server の文字が欠けた（26.3 の本物のクライアントで確認）。 */
+        private val CLIENT_LOAD: Duration = 3.seconds
+
+        /** クライアントを止めてから、サーバーが退出をログに書くまでの待ちの上限。 */
+        private val LEAVE_TIMEOUT: Duration = 60.seconds
+
+        /** テストの前に入口へ戻す待ちの上限。過ぎたらクライアントを起動し直す。 */
+        private val RETURN_TIMEOUT: Duration = 20.seconds
+
+        /** クライアントを止める猶予。 */
         private val CLIENT_GRACE: Duration = 10.seconds
 
-        /** Xvfb を止める猶予（xvfb.py:47）。 */
+        /** Xvfb を止める猶予。 */
         private val DISPLAY_GRACE: Duration = 5.seconds
 
         /** プレイヤーのクライアントとディスプレイを作る（起動はしない）。 */
@@ -629,6 +1078,7 @@ internal class PlayerSession(
                 clientDir = dirs.clientDir(profile.name),
                 heap = server.definition.clientHeap,
                 launchLog = dirs.launchLog(profile.name),
+                language = profile.minecraftLanguage,
             )
             return PlayerSession(server, profile, client, VirtualDisplay(dirs.xvfbLog(profile.name)))
         }

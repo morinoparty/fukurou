@@ -10,7 +10,7 @@ import party.morino.fukurou.server.Isolation
 import party.morino.fukurou.world.GameMode
 import party.morino.fukurou.world.Location
 
-/** tests/test_isolation.py の golden を固定する。 */
+/** リセットのコマンド列の golden を固定する。 */
 class VanillaResetPlannerTest {
     private val alice = PlayerProfile("Alice", op = true)
     private val bob = PlayerProfile("Bob")
@@ -19,7 +19,7 @@ class VanillaResetPlannerTest {
         VanillaResetPlanner.plan(participants, reset).map { it.command }
 
     @Test
-    @DisplayName("Moves players before filling the arena, in the exact Python order")
+    @DisplayName("Moves players before filling the arena, in the exact golden order")
     fun goldenOrder() {
         val result = commands(listOf(alice, bob))
         assertEquals(
@@ -68,6 +68,17 @@ class VanillaResetPlannerTest {
         assertTrue("spawnpoint Bob 0.5 -60 8.5" in result)
         assertEquals(listOf("Nothing changed"), calls.last().ignore)
         assertEquals(listOf("No entity was found"), calls.single { it.command.startsWith("kill") }.ignore)
+    }
+
+    @Test
+    @DisplayName("Keeps the arena loaded first when asked, even without players")
+    fun keepLoaded() {
+        val calls = VanillaResetPlanner.plan(emptyList(), Isolation.Reset(), keepLoaded = true).map { it.command }
+        assertEquals("forceload add -16 -16 15 15", calls.first())
+        assertEquals("fill -16 -60 -16 15 -37 15 minecraft:air", calls[1])
+        assertEquals("weather clear", calls.last())
+        val noArena = VanillaResetPlanner.plan(emptyList(), Isolation.Reset(arena = null), keepLoaded = true)
+        assertTrue(noArena.none { it.command.startsWith("forceload") })
     }
 
     @Test

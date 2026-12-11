@@ -31,7 +31,7 @@ const filterInput = css({
 
 const counts = css({ fontSize: "xs", color: "fg.muted", fontVariantNumeric: "tabular-nums" });
 const errorCount = css({ color: "fg.error", fontWeight: "semibold" });
-const warnCount = css({ color: "fg.warning", fontWeight: "semibold" });
+const warnCount = css({ color: "yellow.fg", fontWeight: "semibold" });
 
 const loadingBox = css(panelStyle, { p: "4", display: "flex", flexDirection: "column", gap: "2" });
 
