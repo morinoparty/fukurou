@@ -11,7 +11,7 @@ import party.morino.fukurou.server.velocity.Velocity
 /**
  * Velocity の後ろに Paper を 3 台置き、2 人が別々に動くネットワーク（NetworkPlayersTest）。入口は lobby。
  *
- * サーバー 4 台とクライアント 2 台になる（見積もり 11384 MB）。16 GB の runner に収まるよう、Paper のヒープは 1G にする。
+ * サーバー 4 台とクライアント 2 台になる。16 GB の runner の予算（約 11290 MB）に収まるよう、Paper のヒープは 768M にする（見積もり 10688 MB）。
  */
 class PartyArena : GameServerExtension() {
     /** op のプレイヤー。 */
@@ -26,7 +26,7 @@ class PartyArena : GameServerExtension() {
         label = "party"
         listOf("lobby", "survival", "minigame").forEach { name ->
             backend(name) {
-                serverHeap = "1G"
+                serverHeap = "768M"
                 plugins { underTest(PluginSource.systemProperty("companion")) }
             }
         }
