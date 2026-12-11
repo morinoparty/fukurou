@@ -187,7 +187,7 @@ testing.suites.register<JvmTestSuite>("e2eTest") {
         testTask.configure {
             // Velocity は最新の alpha の Minecraft にまだ対応していないことがある（fukurou では直せない）
             val paperChannel = providers.gradleProperty("fukurou.paperChannel").orElse(providers.environmentVariable("FUKUROU_PAPER_CHANNEL"))
-            if (paperChannel.orNull.equals("alpha", ignoreCase = true)) exclude("**/NetworkTest.class")
+            if (paperChannel.orNull.equals("alpha", ignoreCase = true)) exclude("**/Network*Test.class")
             // -Pfukurou.* をすべて -D としてテストの JVM に渡す
             val forwarded = providers.gradlePropertiesPrefixedBy("fukurou.")
             jvmArgumentProviders.add(CommandLineArgumentProvider { forwarded.get().map { (k, v) -> "-D$k=$v" } })
