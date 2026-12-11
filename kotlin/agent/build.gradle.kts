@@ -11,11 +11,14 @@ val paperApi = "io.papermc.paper:paper-api:1.20.4-R0.1-SNAPSHOT"
 dependencies {
     // Paper が実行時に持っている（Gson と Adventure もここから来る）
     compileOnly(paperApi)
+    // クライアントのパケットを見る（ClientWatcher）。サーバーが実行時に持っている
+    compileOnly(libs.netty.transport)
     // jar に入れる（下の tasks.jar）
     implementation(project(":agent-api"))
 
     // 単体テストはサーバーを起動しないが、instanceof の相手のクラス（Entity・Component など）を読めるようにする
     testImplementation(paperApi)
+    testImplementation(libs.netty.transport)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)

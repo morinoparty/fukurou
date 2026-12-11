@@ -27,6 +27,8 @@ junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 json-schema-validator = { module = "com.networknt:json-schema-validator", version.ref = "json-schema-validator" }
 kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version.ref = "kotlin" }
+# エージェントがコンパイルに使うだけ（Paper 1.20.5〜26.x の netty 4.1 / 4.2 のどちらでも動く API しか使わない）
+netty-transport = { module = "io.netty:netty-transport", version = "4.1.138.Final" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

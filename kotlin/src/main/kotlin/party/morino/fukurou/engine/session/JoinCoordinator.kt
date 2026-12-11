@@ -15,7 +15,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /**
- * クライアントを起動し、サーバーログに参加の行が出るまで待つ。
+ * クライアントを起動し、サーバーログに参加の行が出て、クライアントが入力を受け付けるまで待つ。
  *
  * プロキシのネットワークでは、プロキシへ接続し、入口のサーバーのログで参加を確かめる。
  *
@@ -72,6 +72,10 @@ internal object JoinCoordinator {
             }
             server.log("$name joined")
             player.joined()
+            player.awaitClientReady(server.entry) {
+                server.checkServersAlive()
+                player.client.checkAlive()
+            }
             server.playerJoined(player)
         }
     }

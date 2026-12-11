@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 import net.kyori.adventure.key.Key
 import party.morino.fukurou.engine.session.ServerInstance
@@ -316,6 +317,18 @@ internal class AgentAccess(
         return StepRunner.step(host, StepRunner.ON_SERVER, QUERY, "player $name") { _, _ ->
             AgentDecoder.player(call("player", mapOf("name" to JsonPrimitive(name))))
         }
+    }
+
+    /**
+     * クライアントから届いたパケットの記録。ステップにはしない（入力の前後にハーネスが確かめるため）。
+     *
+     * @return エージェントが無い・古い版でクライアントが知らせない・プレイヤーが居ないなら null
+     */
+    suspend fun clientSignals(name: String): ClientSignals? {
+        if (endpoint == null) return null
+        val result = call("client", mapOf("name" to JsonPrimitive(name))) as? JsonObject ?: return null
+        val ticks = (result["ticks"] as? JsonPrimitive)?.longOrNull ?: return null
+        return ClientSignals(loaded = (result["loaded"] as? JsonPrimitive)?.booleanOrNull == true, ticks = ticks)
     }
 
     /** 今の tick（query / "tick"）。 */

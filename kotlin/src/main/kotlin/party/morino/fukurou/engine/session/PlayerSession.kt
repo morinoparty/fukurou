@@ -109,6 +109,10 @@ internal class PlayerSession(
     /** 押したままのキーとボタン（テストの終わりに releaseHeldInput が離す）。 */
     private val held = HeldInput()
 
+    /** 最後に送ったキーかクリック。処理されたと分かったら null。 */
+    @Volatile
+    private var lastInput: InputMark? = null
+
     /** インストール（portablemc --dry）を 1 回にするロック。 */
     private val installLock = Mutex()
 
@@ -284,11 +288,65 @@ internal class PlayerSession(
         waitFor(timeout, { isOnlyOn(target) }, liveness) {
             AssertionError("$name did not reach ${target.shortLabel} within $timeout; $name is on ${currentServer.shortLabel}")
         }
-        awaitClientLoaded()
+        awaitClientReady(target, liveness)
     }
 
-    /** 参加の行はクライアントの読み込み画面より先に出る。その間の入力は失われるので、画面が閉じるまで待つ。 */
-    private suspend fun awaitClientLoaded() = delay(CLIENT_LOAD)
+    /**
+     * target に居るクライアントが入力を受け付けるまで待つ。参加・再参加・サーバーの移動のどれもここを通る。
+     *
+     * 参加の行はクライアントの読み込み画面より先に出て、その間の入力は失われる。読み込み画面を閉じたクライアントが送る
+     * パケットをエージェントで待つ。それを送らない 1.21.3 以前とエージェントの無いサーバーでは、決まった時間だけ待つ。
+     */
+    suspend fun awaitClientReady(target: ServerInstance, liveness: () -> Unit) {
+        lastInput = null
+        if (target.agentAccess.clientSignals(name) == null) {
+            delay(CLIENT_LOAD)
+            return
+        }
+        val deadline = TimeSource.Monotonic.markNow() + CLIENT_LOAD_TIMEOUT
+        while (true) {
+            // 居なくなった（すぐにキックされた・移された）なら、待つものは無い
+            val signals = target.agentAccess.clientSignals(name)
+                ?: return server.warn("$name left ${target.shortLabel} before the client finished loading")
+            if (signals.loaded) return
+            liveness()
+            if (deadline.hasPassedNow()) {
+                throw HarnessTimeoutException("$name's client did not finish loading the world on ${target.resultId} within $CLIENT_LOAD_TIMEOUT")
+            }
+            delay(SIGNAL_POLL)
+        }
+    }
+
+    /** 今までに送ったキーとクリックの位置を覚える。入力を送った直後に呼ぶ。 */
+    private suspend fun markInput() {
+        val here = currentServer
+        lastInput = InputMark(here, here.agentAccess.clientSignals(name)?.ticks, TimeSource.Monotonic.markNow())
+    }
+
+    /**
+     * 最後のキーかクリックをクライアントが処理し終えるまで待つ（済んでいれば待たない）。
+     *
+     * 文字は入力欄にフォーカスがあるときにしか届かず、フォーカスはクリックを処理するか、T の次の tick で
+     * チャット欄を開くまで移らない。描画が詰まると 1 フレームが 1 秒を超えるので、時間ではなくクライアントの tick を数える。
+     */
+    private suspend fun awaitInputProcessed() {
+        val mark = lastInput ?: return
+        lastInput = null
+        var ticks = mark.ticks
+        while (true) {
+            // 数えられない（古い版・エージェントなし・途中でサーバーを離れた）なら、決まった時間だけ待つ
+            val signals = if (ticks == null) null else mark.server.agentAccess.clientSignals(name)
+            if (ticks == null || signals == null) return delay(INPUT_SETTLE - mark.at.elapsedNow())
+            // 参加し直すと 0 から数え直しになる
+            if (signals.ticks < ticks) ticks = signals.ticks
+            if (signals.ticks - ticks >= INPUT_TICKS) return
+            server.checkLiveness()
+            if (mark.at.elapsedNow() > INPUT_TIMEOUT) {
+                throw InputException("$name's client did not process the last key press or click within $INPUT_TIMEOUT")
+            }
+            delay(SIGNAL_POLL)
+        }
+    }
 
     /** 条件が成り立つまで、サーバーとクライアントの生存（liveness）を確かめながら待つ。 */
     private suspend fun waitFor(
@@ -325,7 +383,6 @@ internal class PlayerSession(
         check(away) { "$name has not left the server; call leave() first" }
         StepRunner.step(server, name, "rejoin", server.entry.shortLabel) { _, _ ->
             server.relaunchDuringTest(this)
-            awaitClientLoaded()
         }
     }
 
@@ -372,6 +429,7 @@ internal class PlayerSession(
             // passed で終わらなければ画面が開いたままかもしれない
             run?.touched?.add(name)
             window().pressKey(key)
+            markInput()
             if (key == KeySym.F5) perspective.pressed()
         }
     }
@@ -381,18 +439,21 @@ internal class PlayerSession(
         inputStep(ACTION_PRESS_KEY, chord.toString()) { run ->
             run?.touched?.add(name)
             window().pressChord(chord)
+            markInput()
         }
     }
 
-    /** 文字列を入力する（type_text）。 */
+    /** 最後のキーかクリックが処理されるのを待ち、文字列を入力する（type_text）。 */
     override suspend fun typeText(text: String) {
         inputStep("type_text", text) { run ->
             run?.touched?.add(name)
-            window().typeText(text)
+            val current = window()
+            awaitInputProcessed()
+            current.typeText(text)
         }
     }
 
-    /** T でチャット欄を開き、0.5 秒待って入力し、Return で送る（chat）。 */
+    /** T でチャット欄を開き、開くのを待って入力し、Return で送る（chat）。 */
     override suspend fun chat(text: String) {
         inputStep("chat", text) { run -> typeChat(run, text) }
     }
@@ -404,8 +465,9 @@ internal class PlayerSession(
         run?.touched?.add(name)
         val current = window()
         current.pressKey(KeySym.T)
-        // チャット欄が開く前に入力すると先頭の文字が欠ける
-        delay(CHAT_OPEN_WAIT)
+        // チャット欄が開く前に入力すると、先頭の文字か全体が失われる。開いたかを確かめずに送り直すと 2 回実行されうる
+        markInput()
+        awaitInputProcessed()
         current.typeText(text)
         current.pressKey(KeySym.ENTER)
         if (!alreadyTouched) run?.touched?.remove(name)
@@ -496,6 +558,7 @@ internal class PlayerSession(
             // クリックで画面が開くことがある
             run?.touched?.add(name)
             window().click(button)
+            markInput()
         }
     }
 
@@ -911,6 +974,15 @@ internal class PlayerSession(
     /** 表示用。 */
     override fun toString(): String = "Player($name on ${server.resultId})"
 
+    /**
+     * 送った入力の位置。
+     *
+     * @property server 送ったときに居たサーバー
+     * @property ticks 送った直後までに終わっていたクライアントの tick。数えられなければ null
+     * @property at 送った時刻
+     */
+    private class InputMark(val server: ServerInstance, val ticks: Long?, val at: TimeSource.Monotonic.ValueTimeMark)
+
     /** 生成と定数。 */
     companion object {
         /** キーコードの表（ディスプレイごとにキャッシュし、ディスプレイを起動し直したら読み直す）。 */
@@ -949,8 +1021,23 @@ internal class PlayerSession(
         /** 押したままの入力を離せなかったプレイヤーを起動し直す理由。 */
         const val DIRTY_HELD_INPUT_REASON: String = "keys or mouse buttons held by the previous test could not be released"
 
-        /** チャット欄が開くまで待つ時間。 */
-        private val CHAT_OPEN_WAIT: Duration = 500.milliseconds
+        /** クライアントの tick を数えられないときに、キーとクリックが処理されるまで待つ時間。 */
+        private val INPUT_SETTLE: Duration = 500.milliseconds
+
+        /**
+         * 入力の後に数えるクライアントの tick。クライアントは 1 フレームに 1 回入力を読み、最大 10 tick を進める。
+         * 入力の直前に始まったフレームの 10 tick と、数え始めに届く途中だった 1 tick の後の tick は、必ず入力を読んだ後のもの。
+         */
+        private const val INPUT_TICKS = 12
+
+        /** クライアントが入力を処理するまで待つ上限。 */
+        private val INPUT_TIMEOUT: Duration = 60.seconds
+
+        /** クライアントの状態を確かめる間隔。 */
+        private val SIGNAL_POLL: Duration = 50.milliseconds
+
+        /** クライアントが読み込み画面を閉じるまで待つ上限。クライアント自身は 30 秒で諦めて閉じる。 */
+        private val CLIENT_LOAD_TIMEOUT: Duration = 60.seconds
 
         /** 撮影の待ちの上限。 */
         private val SCREENSHOT_TIMEOUT: Duration = 15.seconds
@@ -964,7 +1051,7 @@ internal class PlayerSession(
         /** 居場所を確かめる間隔。 */
         private val LOCATION_POLL: Duration = 250.milliseconds
 
-        /** 参加の行からクライアントの読み込み画面が閉じるまでの待ち。待たないと /server の文字が欠けた（26.3 の本物のクライアントで確認）。 */
+        /** クライアントが読み込みの終わりを知らせないときの、参加の行から読み込み画面が閉じるまでの待ち。待たないと /server の文字が欠けた（26.3 の本物のクライアントで確認）。 */
         private val CLIENT_LOAD: Duration = 3.seconds
 
         /** クライアントを止めてから、サーバーが退出をログに書くまでの待ちの上限。 */

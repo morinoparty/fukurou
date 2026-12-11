@@ -13,6 +13,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import org.bukkit.Bukkit;
 
 /** TCP で待ち受けて接続を受け付ける（v3 設計 §1.2。複数の接続を受け付ける）。 */
 final class AgentServer implements AutoCloseable {
@@ -30,7 +31,9 @@ final class AgentServer implements AutoCloseable {
         this.config = config;
         this.logger = plugin.getLogger();
         this.main = new MainThread(plugin);
-        this.operations = new Operations(plugin, main);
+        ClientWatcher clients = new ClientWatcher(plugin);
+        Bukkit.getPluginManager().registerEvents(clients, plugin);
+        this.operations = new Operations(plugin, main, clients);
         AtomicInteger counter = new AtomicInteger();
         this.workers = Executors.newCachedThreadPool(runnable -> {
             Thread thread = new Thread(runnable, "FukurouAgent-worker-" + counter.incrementAndGet());

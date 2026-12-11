@@ -408,7 +408,7 @@ class TravelTest {
 - `backend(label) { }` takes `serverHeap`, `startTimeout`, `plugins`, `serverFiles`, `file` and `port`. Everything else belongs on the network. The first backend is the one players join. fukurou writes `velocity.toml`, the forwarding secret and the `proxies` section of `config/paper-global.yml`; a `paper-global.yml` of yours must not contain `proxies`. Plugins on the proxy itself are not supported.
 - `network.server` is the proxy. It has no console or world, so `command`, `fill`, state queries, `events`, `execute`, `run` and similar throw `UnsupportedCapabilityException`; call them on `network.server.backend("game")`. A port belongs to the backend that declares it: `network.server.backend("game").http("api")`. `server.players` lists everyone, `backend("game").players` those who are there now.
 - `alice.currentServer` is the server she is on. `teleport`, `state()`, `give`, `sendCommand`, messages and the other server-side operations go there.
-- `switchTo(label)` does nothing when the player is already there. `awaitServer(label)` waits until the player is only on that server, so it also succeeds when the move finished before the call. Both then wait 3 s for the client to close its loading screen, because input before that is lost, and both throw an `AssertionError` after `timeout` (60 s).
+- `switchTo(label)` does nothing when the player is already there. `awaitServer(label)` waits until the player is only on that server, so it also succeeds when the move finished before the call. Both then wait until the client has closed its loading screen (see [When input is sent](#when-input-is-sent)), and both throw an `AssertionError` after `timeout` (60 s).
 - `alice.leave()` closes the client and waits until the server saw her leave; until `alice.rejoin()` starts it again, input and `state()` throw `IllegalStateException`. She rejoins on the first backend. Both also work on a single Paper server.
 - Before each test every player returns to the first backend and all servers are reset. Commands cannot change players who are not on a server, so **what a player has on the other servers (inventory, position) stays there between tests**. Clear it after `switchTo`, or use `@FreshServer`.
 - The proxy and every backend have their own run directory (`velocity-26.3-lobby-network`, `paper-26.3-lobby-network-lobby`, …) with their own logs. The tests, screenshots and client logs are in the proxy's; steps on a backend have its label in front (`game: myplugin start`), and the backends' `result.json` files have no tests.
@@ -419,7 +419,7 @@ class TravelTest {
 
 | Value | Between tests |
 | --- | --- |
-| `Isolation.Reset(arena = Arena(32, 24), gamemode = GameMode.SURVIVAL, settle = 2.seconds, spawns = emptyMap(), normalizeView = true)` (default) | Teleports the players to their spawn slot (`spawns[name]`, or a fixed slot by join order), fills the arena (`size` x `size` around the origin, `height` from the ground; at most 32768 blocks; `null` leaves blocks alone) with air, re-lays the ground, removes non-player entities, sets the time to noon and the weather to clear, clears each player's inventory, effects, XP and title, sets the game mode and spawn point, ops or de-ops them, waits `settle`, and (with `normalizeView`) clears the chat with F3+D and returns the view to first person. The reset is recorded in `tests[].reset`, not as steps. |
+| `Isolation.Reset(arena = Arena(32, 24), gamemode = GameMode.SURVIVAL, settle = 2.seconds, spawns = emptyMap(), normalizeView = true)` (default) | Teleports the players to their spawn slot (`spawns[name]`, or a fixed slot by join order), fills the arena (`size` x `size` around the origin, `height` from the ground; at most 32768 blocks; `null` leaves blocks alone) with air, re-lays the ground, removes non-player entities, sets the time to noon and the weather to clear, clears each player's inventory, effects, XP and title, sets the game mode and spawn point, ops or de-ops them as declared, waits `settle`, and (with `normalizeView`) clears the chat with F3+D and returns the view to first person. The reset is recorded in `tests[].reset`, not as steps. |
 | `Isolation.FreshServer` | Stops the server and starts a new session (new world) before every test. Clients are relaunched, not reinstalled. |
 | `Isolation.None` | Nothing. What a test changes (op, inventory, position) stays. |
 
@@ -467,7 +467,7 @@ All servers and clients of the JVM share a memory budget, `fukurou.memoryBudgetM
 | `currentServer`, `switchTo(label)`, `awaitServer(label)` | Where the player is in a [network](#networks), and moving between its servers. |
 | `leave()`, `rejoin()` | Close the client and leave the server; start it again and join. |
 | `pressKey(key)`, `pressChord(KeySym.F3 + KeySym.D)`, `typeText(text)` | Keyboard input through `xdotool`. |
-| `chat(text)` | Open chat with T, type, press Enter. Works for commands. |
+| `chat(text)` | Open chat with T, wait until it is open, type, press Enter. Works for commands. |
 | `sendCommand(command, timeout = 10.seconds)` | `chat("/command")`, then wait for the server's `issued server command` line. |
 | `perspective(Perspective.THIRD_PERSON_BACK)` | Press F5 until the view matches. |
 | `screenshot(name)` | Press F2 and save `tests/<id>/screenshots/<player>/<name>.png`. Names match `^[A-Za-z0-9][A-Za-z0-9_.-]*$`; `failure` is reserved. Returns a `Screenshot(player, name, path, artifactPath, width, height)`. |
@@ -496,6 +496,21 @@ All servers and clients of the JVM share a memory budget, `fukurou.memoryBudgetM
 `KeySym` holds an X11 keysym name: `KeySym("F5")`, `KeySym.of("Enter")` (`Enter`, `Esc` and `Space` are aliases), or the constants `F1`–`F12`, `ENTER`, `ESCAPE`, `SPACE`, `TAB`, `T`, `W`, `A`, `S`, `D`, `E`, `Q`, `F`, `SHIFT`, `CONTROL`, `BACKSPACE`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `DIGIT_1`–`DIGIT_9`, `SLASH`. `MouseButton` is `LEFT`, `MIDDLE` or `RIGHT`.
 
 Keys and buttons still held when a test ends are released, even after a failure, a cancellation or the deadline. If that fails, the client is marked dirty and relaunched before the next test.
+
+#### When input is sent
+
+A client drops input in two situations, and fukurou waits for both:
+
+- **While its loading screen is open.** The server logs the join several hundred milliseconds to seconds before the client closes that screen. The first join, `rejoin`, `switchTo`, `awaitServer` and a relaunch between tests return after the client reported that it closed the screen.
+- **Before a text field has focus.** The client reads input once per frame, and after a join or on a busy CI runner one frame can take more than a second. `typeText` waits until the client has processed the last `pressKey`, `pressChord` or `click` (12 client ticks, about 0.6 s; nothing if that time has already passed), and `chat` waits the same way after T.
+
+Both use packets that clients send since Minecraft 1.21.4, seen by the agent. On older versions and with `agent = false`, fukurou waits a fixed 3 s after the join and 0.5 s before text instead, which a slow client can exceed.
+
+fukurou never sends a command again, because it could run twice. It also cannot see which screen is open, so these are up to the test:
+
+- A dialog or menu that the server opens appears some time after the command. Wait for it, for example with `pause`, before you click.
+- A click or key that depends on the screen opened by the previous key (`pressKey(KeySym.E)`, then `click(x, y)`) needs a `pause` in between. Only text waits by itself.
+- A respawn or a change of dimension shows the loading screen again.
 
 ### Server state
 

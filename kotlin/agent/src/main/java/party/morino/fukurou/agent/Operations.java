@@ -41,6 +41,7 @@ final class Operations {
 
     private final FukurouAgentPlugin plugin;
     private final MainThread main;
+    private final ClientWatcher clients;
 
     /**
      * run のクラスローダー（classpath と plugins の組ごと）。object の状態が呼び出しをまたいで残るよう、サーバーが止まるまで使い回す。
@@ -48,9 +49,10 @@ final class Operations {
      */
     private final Map<List<List<String>>, CodeLoader> codeLoaders = new HashMap<>();
 
-    Operations(FukurouAgentPlugin plugin, MainThread main) {
+    Operations(FukurouAgentPlugin plugin, MainThread main, ClientWatcher clients) {
         this.plugin = plugin;
         this.main = main;
+        this.clients = clients;
     }
 
     /** hello の result。 */
@@ -77,6 +79,9 @@ final class Operations {
                 return main.call(() -> tick(Bukkit.getCurrentTick()), request.timeoutMs(), AgentException::internal);
             case "awaitTicks":
                 return awaitTicks(request);
+            case "client":
+                // サーバーが詰まっていても答えられるよう、メインスレッドを使わない
+                return clients.signals(request.string("name"));
             case "player":
                 return player(request);
             case "block":

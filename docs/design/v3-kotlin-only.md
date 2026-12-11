@@ -68,6 +68,7 @@ v3 では JSON / YAML のシナリオと Python の実行系をすべて削除�
 | --- | --- | --- |
 | `ping` | — | `{"tick": <Bukkit.getCurrentTick()>}` |
 | `awaitTicks` | `ticks`（1〜72000） | 指定の tick 数の後に `{"tick": T}`。待つのは `ticks × 50 ms + timeoutMs`（`timeoutMs` はサーバーの遅れの余裕で、tick の時間は含めない） |
+| `client` | `name` | `{"loaded": bool, "ticks": n}`。参加してから、クライアントが読み込み画面を閉じたか（`ServerboundPlayerLoadedPacket`）と、終えた tick の数（`ServerboundClientTickEndPacket`）。パケットを接続のスレッドで見て、メインスレッドを使わずに答える。どちらかのパケットが無い 1.21.3 以前と、居ないプレイヤーでは `{}` |
 | `player` | `name` | PlayerSnapshot（オンラインでなければ `not_found`） |
 | `block` | `world`, `x`, `y`, `z` | BlockSnapshot |
 | `world` | `world` | WorldSnapshot |

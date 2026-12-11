@@ -74,10 +74,13 @@ public interface Player : Audience, Identified {
     /** キーを同時に押す（pressChord(KeySym.F3 + KeySym.D)）。 */
     public suspend fun pressChord(chord: Chord)
 
-    /** 文字列をキーボードで入力する。 */
+    /**
+     * 文字列をキーボードで入力する。直前のキーやクリックをクライアントが処理し終えるのを待ってから送るので、
+     * クリックした入力欄の先頭の文字は失われない。ダイアログがサーバーから届いて開くのは待たない。
+     */
     public suspend fun typeText(text: String)
 
-    /** T でチャット欄を開き、0.5 秒待って入力し、Return で送る。 */
+    /** T でチャット欄を開き、開くのを待って入力し、Return で送る。ほかの画面が開いていると送れない。 */
     public suspend fun chat(text: String)
 
     /**
