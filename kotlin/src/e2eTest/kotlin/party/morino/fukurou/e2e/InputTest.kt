@@ -73,12 +73,15 @@ class InputTest {
         server.awaitLog(Regex("Alice issued server command: /help typed at once$"), 20.seconds)
     }
 
-    /** Alice のクライアントを止め、FREEZE 秒後に動かす。その間の入力は、動き出した最初のフレームでまとめて読まれる。 */
+    /**
+     * このサーバーの Alice のクライアントを止め、FREEZE 秒後に動かす。その間の入力は、動き出した最初のフレームでまとめて読まれる。
+     * 同じ JVM が、ほかのサーバーの Alice も動かしていることがある。
+     */
     private fun freezeClient() {
         val client = ProcessHandle.current().descendants().toList().single { process ->
             // ProcessHandle.info() は長いコマンドラインの引数を返さない。終わったばかりのプロセスのファイルは無い
             val command = runCatching { Path("/proc/${process.pid()}/cmdline").readText().split('\u0000') }.getOrDefault(emptyList())
-            command.firstOrNull().orEmpty().endsWith("java") && command.windowed(2).any { it == listOf("--username", "Alice") }
+            command.firstOrNull().orEmpty().endsWith("java") && command.any { it.endsWith("-input/clients/Alice") }
         }
         signal("STOP", client.pid())
         thread(isDaemon = true) {
