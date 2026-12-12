@@ -108,7 +108,7 @@ What the action does:
 1. Checks the inputs (`accept-eula`, `minecraft-version`, a non-empty `gradle-task`, and that `java-version` is not the v2 value `auto`) and computes `work-dir` / `out-dir` / `artifact-name`. Relative `work-dir` / `out-dir` are made absolute against the workspace.
 2. Installs Xvfb, `xdotool`, `xmodmap`, `jq` and the OpenGL/OpenAL libraries with `apt-get` (unless `skip-system-deps` is `true`).
 3. Restores the PortableMC, Mojang asset, Paper and server JDK cache under `work-dir` with `actions/cache`.
-4. Installs the JDK that runs Gradle with `actions/setup-java` (Temurin, `java-version`, default 21) and sets up Gradle with `gradle/actions/setup-gradle`.
+4. Installs the JDK that runs Gradle with `actions/setup-java` (Temurin, `java-version`, default 21) and sets up Gradle with `gradle/actions/setup-gradle`, using the cache provider given by `cache-provider` (default `basic`).
 5. Runs `./gradlew --console=plain <gradle-task> <gradle-args>` in `working-directory`, with `LIBGL_ALWAYS_SOFTWARE=true`, `GITHUB_TOKEN` and the settings as `FUKUROU_*` environment variables: `FUKUROU_ACCEPT_EULA=true`, `FUKUROU_MINECRAFT_VERSION`, `FUKUROU_PAPER_CHANNEL`, `FUKUROU_PAPER_BUILD` (only when `paper-build` is set), `FUKUROU_WORK_DIR` and `FUKUROU_OUT_DIR`.
 6. Uploads `out-dir` with `actions/upload-artifact` (even when the tests failed), sets the outputs from every `<out-dir>/*/result.json`, and appends a per-test table to the job summary.
 
@@ -132,6 +132,7 @@ See the [README quick start](../README.md#1-gradle) for a complete `gameTest` su
 | `gradle-task` | | `gameTest` | Gradle task(s) that run the fukurou tests, separated by spaces. |
 | `gradle-args` | | | Extra Gradle arguments, separated by spaces or newlines (for example `-Pfukurou.missingHost=fail --info`, or `--tests *Stamp*`). Quoting is not supported. |
 | `java-version` | | `21` | Java version that runs Gradle and the tests. The Minecraft server's Java is picked (and downloaded if needed) by fukurou itself (see [`fukurou.serverJava`](#server-java)). |
+| `cache-provider` | | `basic` | Cache provider of `gradle/actions/setup-gradle`: `basic` (open source, MIT), `enhanced` or `external`. `enhanced` uses the proprietary `gradle-actions-caching` component, so setting it accepts the [Gradle Terms of Use](https://gradle.com/legal/terms-of-use/). See [Selecting a cache provider](https://github.com/gradle/actions/blob/main/docs/setup-gradle.md#selecting-a-cache-provider). |
 | `work-dir` | | `$RUNNER_TEMP/fukurou-work` | Working directory for the server, clients and caches. |
 | `out-dir` | | `$RUNNER_TEMP/fukurou-out` | Output directory for `result.json`, screenshots and logs (one subdirectory per server run). |
 | `upload-artifact` | | `true` | Upload `out-dir` as an artifact (also when the tests fail). |
