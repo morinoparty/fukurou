@@ -241,7 +241,7 @@ deploy:
 | `upload` | `auto` | Publish to S3-compatible storage: `auto` (only when `aws-access-key-id` is set, so pull requests from forks still work), `true` or `false`. |
 | `s3-endpoint` | | S3-compatible endpoint URL (for R2, `https://<account id>.r2.cloudflarestorage.com`). Empty for AWS S3. |
 | `s3-bucket` | | Bucket to publish to. Required when uploading. |
-| `s3-prefix` | `<owner>/<repo>/<run id>-<run attempt>` | Key prefix inside the bucket. Screenshots are uploaded with an immutable cache policy, so use a prefix unique to the run. |
+| `s3-prefix` | `<owner>/<repo>/<run id>-<run attempt>` | Key prefix inside the bucket. Screenshots are uploaded with an immutable cache policy, so use a prefix unique to the run. Every file is copied (one PUT per file, without listing the prefix first), so publishing the same prefix again uploads everything again. |
 | `s3-region` | `auto` | Region of the bucket (`auto` works for R2). |
 | `aws-access-key-id` | | Access key ID for the bucket. Required when uploading. |
 | `aws-secret-access-key` | | Secret access key for the bucket. Required when uploading. |
@@ -258,6 +258,9 @@ deploy:
 | `tests-summary` | Test counts across every run (test x run) as JSON, for example `{"total":18,"passed":14,"failed":2,"error":0,"skipped":2}`. A "not run" cell (a test absent from a run) is not counted. |
 | `failed-tests` | `<test id>@<minecraft version>` (or `<test id>@<minecraft version>/<label>` for a labelled run, which every v3 run is) of every cell whose status is `failed` or `error`, comma separated. Note that this differs from the root action's `<run label or id>/<test id>`. |
 | `site-dir` | Local directory that holds the site. |
+| `upload-summary` | Objects and bytes published, as JSON, for example `{"objects":40,"bytes":4165424,"groups":{"viewer":{"objects":2,"bytes":578125},"screenshots":{"objects":19,"bytes":2882492}}}`. Groups are `viewer`, `results`, `screenshots`, `logs` and `other`; empty groups are left out. The same table is written to the job summary. Empty when the site was not uploaded. |
+
+To publish less, set `include-logs: ${{ needs.<test job>.result != 'success' }}` so logs are kept only when a test failed, and compress the screenshots before the site is built, for example with `pngquant --force --ext .png --skip-if-larger` over the downloaded artifacts and `artifacts-dir` pointing at them (this repository's `report` job in `.github/workflows/ci.yml` does both).
 
 ## Configuration
 
