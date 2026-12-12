@@ -10,6 +10,7 @@
 #   AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY  認証情報
 #
 # 以前のアップロード結果を消さないよう --delete は付けない。
+# 置き場所は実行ごとに新しい前提なので、sync ではなく cp で送る（宛先の一覧取得をせず、1 ファイル 1 PUT にする）。
 set -euo pipefail
 
 fail() {
@@ -50,7 +51,7 @@ fi
 # 1回目: スクリーンショットや assets/ など、同じパスで中身が変わらないものを長期キャッシュで送る。
 # 参照される側を先に置くことで、manifest が先に見えて画像が 404 になる時間を作らない
 echo "Uploading immutable files to ${destination}"
-aws s3 sync "${SITE_DIR}" "${destination}" "${common_args[@]}" \
+aws s3 cp --recursive "${SITE_DIR}" "${destination}" "${common_args[@]}" \
   --exclude "index.html" \
   --exclude "manifest.json" \
   --exclude "manifest.js" \
@@ -59,7 +60,7 @@ aws s3 sync "${SITE_DIR}" "${destination}" "${common_args[@]}" \
 
 # 2回目: 再実行で中身が変わりうる入口のファイルは毎回再検証させる
 echo "Uploading index.html, manifest and results to ${destination}"
-aws s3 sync "${SITE_DIR}" "${destination}" "${common_args[@]}" \
+aws s3 cp --recursive "${SITE_DIR}" "${destination}" "${common_args[@]}" \
   --exclude "*" \
   --include "index.html" \
   --include "manifest.json" \
@@ -68,7 +69,34 @@ aws s3 sync "${SITE_DIR}" "${destination}" "${common_args[@]}" \
   --cache-control "no-cache"
 
 echo "Uploaded to ${destination}"
-# action が公開 URL を組み立てられるよう、正規化したプレフィックスを出力する
+
+# 送ったオブジェクト数とバイト数を種類ごとに数える（ストレージのリクエスト数と容量の目安）
+summary="$(
+  cd "${SITE_DIR}"
+  find . -type f -printf '%P\t%s\n' | awk -F'\t' '
+    {
+      if ($1 ~ /^runs\/[^\/]+\/(logs|crash-reports)\//) group = "logs"
+      else if ($1 ~ /\.png$/) group = "screenshots"
+      else if ($1 ~ /^(manifest\.json|manifest\.js|runs\/[^\/]+\/result\.json)$/) group = "results"
+      else if ($1 == "index.html" || $1 ~ /^assets\//) group = "viewer"
+      else group = "other"
+      objects[group]++; bytes[group] += $2; total_objects++; total_bytes += $2
+    }
+    END {
+      printf "{\"objects\":%d,\"bytes\":%d,\"groups\":{", total_objects, total_bytes
+      sep = ""
+      split("viewer results screenshots logs other", order, " ")
+      for (i = 1; i <= 5; i++) {
+        g = order[i]
+        if (g in objects) { printf "%s\"%s\":{\"objects\":%d,\"bytes\":%d}", sep, g, objects[g], bytes[g]; sep = "," }
+      }
+      print "}}"
+    }'
+)"
+echo "Upload summary: ${summary}"
+
+# action が公開 URL を組み立てられるよう、正規化したプレフィックスと送った量を出力する
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "prefix=${prefix}" >>"${GITHUB_OUTPUT}"
+  echo "summary=${summary}" >>"${GITHUB_OUTPUT}"
 fi

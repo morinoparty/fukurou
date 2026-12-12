@@ -286,6 +286,7 @@ jobs:
       # URL はバケット名（secret）を含みうるので job output にすると GitHub に捨てられる。
       # アップロードできたかだけを渡し、URL は comment ジョブで組み立てる（MineStamp の game_test.yml と同じ方法）
       uploaded: ${{ steps.site.outputs.uploaded }}
+      upload-summary: ${{ steps.site.outputs.upload-summary }}
       tests-summary: ${{ steps.site.outputs.tests-summary }}
       failed-tests: ${{ steps.site.outputs.failed-tests }}
     steps:
@@ -301,6 +302,25 @@ jobs:
           merge-multiple: false
           path: ${{ runner.temp }}/fukurou-artifacts
 
+      # バケットへ送る量を減らすため、スクリーンショットを同じファイル名のまま減色する（1 枚あたり約 1/3）
+      - name: Compress the screenshots
+        env:
+          ARTIFACTS_DIR: ${{ runner.temp }}/fukurou-artifacts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends pngquant >/dev/null
+          before="$(find "$ARTIFACTS_DIR" -name '*.png' -printf '%s\n' | awk '{s+=$1} END {print s+0}')"
+          while IFS= read -r -d '' file; do
+            # 98/99 は小さくならない・品質を満たさないので元のファイルを残したという意味。
+            # 読めない画像も元のまま残し、レポートは止めない
+            pngquant --force --ext .png --skip-if-larger --strip -- "$file" || {
+              status=$?
+              case "$status" in 98 | 99) ;; *) echo "::warning::pngquant left $file unchanged (exit $status)" ;; esac
+            }
+          done < <(find "$ARTIFACTS_DIR" -name '*.png' -print0)
+          after="$(find "$ARTIFACTS_DIR" -name '*.png' -printf '%s\n' | awk '{s+=$1} END {print s+0}')"
+          echo "Screenshots: $before -> $after bytes"
+
       # ビューアのタイトルは短い SHA にする（40 桁だと見出しが長すぎる）
       - name: Short commit id
         id: commit
@@ -315,7 +335,11 @@ jobs:
         with:
           title: fukurou ${{ steps.commit.outputs.short }}
           artifacts-dir: ${{ runner.temp }}/fukurou-artifacts
-          upload: auto
+          # ログはテストが通らなかったときだけ載せる（通ったときはオブジェクトの半分以上がログになる）
+          include-logs: ${{ needs.e2e.result != 'success' }}
+          # push と pull_request の両方で走るので、同じコミットを 2 回送らないよう
+          # PR と main への push のときだけ公開する（ほかのブランチやタグは artifact だけ）
+          upload: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && 'auto' || 'false' }}
           aws-access-key-id: ${{ secrets.MORINOPARTY_CI_AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.MORINOPARTY_CI_AWS_SECRET_ACCESS_KEY }}
           s3-region: ${{ secrets.MORINOPARTY_CI_AWS_REGION }}
@@ -370,16 +394,29 @@ jobs:
           VIEWER_URL: ${{ secrets.MORINOPARTY_CI_S3_PUBLIC_URL }}/fukurou/${{ github.event.pull_request.head.sha }}/ci/index.html
           TESTS_SUMMARY: ${{ needs.report.outputs.tests-summary }}
           FAILED_TESTS: ${{ needs.report.outputs.failed-tests }}
+          UPLOAD_SUMMARY: ${{ needs.report.outputs.upload-summary }}
         run: |
           marker='<!-- fukurou:ci-report -->'
           counts="$(jq -r '. as $s | [("passed","failed","error","skipped") as $k | select(($s[$k] // 0) > 0) | "\($s[$k]) \($k)"] | join(", ") + " of \($s.total // 0) tests"' <<<"${TESTS_SUMMARY:-{\}}")"
           body="${marker}
           ### 🦉 fukurou CI report
-          \`${SHA:0:7}\`: ${counts} — [Open the viewer](${VIEWER_URL})"
+          \`${SHA:0:7}\`: ${counts} — [Open the viewer](${VIEWER_URL}) (available for 3 days)"
           if [ -n "$FAILED_TESTS" ]; then
             body="${body}
 
           Failed: $(tr ',' '\n' <<<"$FAILED_TESTS" | head -n 20 | sed 's/.*/`&`/' | paste -sd ',' - | sed 's/,/, /g')"
+          fi
+          if [ -n "$UPLOAD_SUMMARY" ]; then
+            table="$(jq -r '"| Uploaded | Objects | Bytes |", "| --- | ---: | ---: |",
+              (.groups | to_entries[] | "| \(.key) | \(.value.objects) | \(.value.bytes) |"),
+              "| **total** | **\(.objects)** | **\(.bytes)** |"' <<<"$UPLOAD_SUMMARY")"
+            body="${body}
+
+          <details><summary>Upload: $(jq -r '"\(.objects) objects, \(.bytes) bytes"' <<<"$UPLOAD_SUMMARY")</summary>
+
+          ${table}
+
+          </details>"
           fi
           id="$(gh api --paginate "repos/$REPO/issues/$PR/comments" --jq ".[] | select(.body | contains(\"$marker\")) | .id" | tail -n 1)"
           if [ -n "$id" ]; then

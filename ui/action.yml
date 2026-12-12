@@ -96,6 +96,12 @@ outputs:
   site-dir:
     description: Local directory that holds the site.
     value: ${{ steps.prep.outputs.site-dir }}
+  upload-summary:
+    description: >-
+      Objects and bytes published, as JSON, for example
+      {"objects":40,"bytes":3100000,"groups":{"viewer":{"objects":2,"bytes":578125},...}}.
+      Groups are viewer, results, screenshots, logs and other. Empty when the site was not uploaded.
+    value: ${{ steps.publish.outputs.upload-summary }}
 
 runs:
   using: composite
@@ -227,7 +233,7 @@ runs:
         set -euo pipefail
         if [[ "${DO_UPLOAD}" != true ]]; then
           echo "Skipping upload to S3-compatible storage."
-          { echo "uploaded=false"; echo "url="; } >>"${GITHUB_OUTPUT}"
+          { echo "uploaded=false"; echo "url="; echo "upload-summary="; } >>"${GITHUB_OUTPUT}"
           exit 0
         fi
 
@@ -235,7 +241,13 @@ runs:
         upload_output="$(mktemp)"
         GITHUB_OUTPUT="${upload_output}" bash "${ACTION_PATH}/scripts/upload.sh"
         prefix="$(sed -n 's/^prefix=//p' "${upload_output}")"
+        summary="$(sed -n 's/^summary=//p' "${upload_output}")"
         rm -f "${upload_output}"
+
+        # 送ったオブジェクト数とバイト数をジョブの要約に表で出す
+        jq -r '"| Files | Objects | Bytes |", "| --- | ---: | ---: |",
+          (.groups | to_entries[] | "| \(.key) | \(.value.objects) | \(.value.bytes) |"),
+          "| **total** | **\(.objects)** | **\(.bytes)** |"' <<<"${summary}" >>"${GITHUB_STEP_SUMMARY}"
 
         url=""
         if [[ -n "${PUBLIC_BASE_URL}" ]]; then
@@ -245,4 +257,4 @@ runs:
           echo "Viewer: ${url}"
           echo "**Viewer:** ${url}" >>"${GITHUB_STEP_SUMMARY}"
         fi
-        { echo "uploaded=true"; echo "url=${url}"; } >>"${GITHUB_OUTPUT}"
+        { echo "uploaded=true"; echo "url=${url}"; echo "upload-summary=${summary}"; } >>"${GITHUB_OUTPUT}"
