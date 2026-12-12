@@ -67,10 +67,10 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
-          # v6 の既定（enhanced）は独自ライセンスのキャッシュなので、オープンソースの実装を使う
-          cache-provider: basic
+          # Gradle の Terms of Use (https://gradle.com/legal/terms-of-use/) に同意して enhanced キャッシュを使う
+          cache-provider: enhanced
 
       - name: Build and test the Kotlin library
         # Gradle の wrapper は kotlin/ にある。単体テスト（エージェントのサブプロジェクトと、
@@ -99,10 +99,10 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
-          # v6 の既定（enhanced）は独自ライセンスのキャッシュなので、オープンソースの実装を使う
-          cache-provider: basic
+          # Gradle の Terms of Use (https://gradle.com/legal/terms-of-use/) に同意して enhanced キャッシュを使う
+          cache-provider: enhanced
 
       # Paper の jar とサーバー用の JDK はキャッシュに置く
       - uses: actions/cache@v6
