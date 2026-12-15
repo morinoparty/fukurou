@@ -1,0 +1,27 @@
+version: 2
+updates:
+  # ワークフローと、利用者が使う composite アクション（ルート・setup・versions・ui）
+  - package-ecosystem: "github-actions"
+    directories:
+      - "/"
+      - "/setup"
+      - "/versions"
+      - "/ui"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Kotlin のライブラリとエージェント（gradle/libs.versions.toml と Gradle wrapper）
+  - package-ecosystem: "gradle"
+    directory: "/kotlin"
+    schedule:
+      interval: "weekly"
+    groups:
+      gradle-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
