@@ -181,7 +181,7 @@ testing.suites.register<JvmTestSuite>("e2eTest") {
     dependencies {
         implementation(project())
         // NetworkTest が server.run { } の中で使う Bukkit API（実行時のクラスパスにも要る）
-        implementation("io.papermc.paper:paper-api:1.20.4-R0.1-SNAPSHOT")
+        implementation("io.papermc.paper:paper-api:26.3.build.273-stable")
     }
     targets.configureEach {
         testTask.configure {
@@ -205,7 +205,7 @@ testing.suites.register<JvmTestSuite>("agentTest") {
     dependencies {
         implementation(project())
         // server.run { } の中で使う Bukkit API とコンパニオンプラグインのクラス（実行時のクラスパスにも要る）
-        implementation("io.papermc.paper:paper-api:1.20.4-R0.1-SNAPSHOT")
+        implementation("io.papermc.paper:paper-api:26.3.build.273-stable")
         implementation(project(":e2e-companion"))
         // execute の引数と戻り値（@Serializable）。コアは implementation で持つので、ここでも宣言する
         implementation(libs.kotlinx.serialization.json)

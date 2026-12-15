@@ -8,7 +8,7 @@ version = rootProject.version
 
 dependencies {
     // Paper が実行時に持っている（Gson もここから来る）
-    compileOnly("io.papermc.paper:paper-api:1.20.4-R0.1-SNAPSHOT")
+    compileOnly("io.papermc.paper:paper-api:26.3.build.273-stable")
     // FukurouAgent の jar が実行時に持っている。shade してはいけない（別の登録簿になる）
     compileOnly(project(":agent-api"))
 }

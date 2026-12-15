@@ -6,7 +6,7 @@ plugins {
 version = rootProject.version
 
 /** コンパイルに使う Paper の API（1.20.4 が下限。新しい版でもバイナリで動くように書く）。 */
-val paperApi = "io.papermc.paper:paper-api:1.20.4-R0.1-SNAPSHOT"
+val paperApi = "io.papermc.paper:paper-api:26.3.build.273-stable"
 
 dependencies {
     // Paper が実行時に持っている（Gson と Adventure もここから来る）
