@@ -9,11 +9,11 @@ updates:
       - "/ui"
     schedule:
       interval: "weekly"
+    # ワークフローを変える PR は GITHUB_TOKEN では自動マージできず人がマージするので、すべて 1 つの PR にまとめる
     groups:
-      actions-minor-and-patch:
-        update-types:
-          - "minor"
-          - "patch"
+      github-actions:
+        patterns:
+          - "*"
 
   # Kotlin のライブラリとエージェント（gradle/libs.versions.toml と Gradle wrapper）
   - package-ecosystem: "gradle"
