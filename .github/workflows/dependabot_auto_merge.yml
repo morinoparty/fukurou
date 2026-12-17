@@ -21,10 +21,11 @@ jobs:
   merge:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # dependabot_ui_dist.yml が ui/dist をコミットした後の CI は App (moripa-morinoco[bot]) が起動する。PR の作者が Dependabot であることは下で確かめる
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      (github.event.workflow_run.actor.login == 'dependabot[bot]' || github.event.workflow_run.actor.login == 'moripa-morinoco[bot]') &&
       github.event.workflow_run.head_repository.full_name == github.repository
     steps:
       # GITHUB_TOKEN ではなく GitHub App のトークンでマージする。App には workflows 権限があるので

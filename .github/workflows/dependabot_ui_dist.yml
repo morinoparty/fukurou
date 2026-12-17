@@ -1,0 +1,204 @@
+name: Rebuild ui/dist on Dependabot PRs
+
+# ui/dist はアクションから直接使うためコミットしている。Dependabot が ui/viewer の依存を上げると
+# ビルド結果が変わり、CI の「ui/dist が最新か」のチェックで止まってしまう。
+# そこで CI が失敗した Dependabot の PR では、ui/dist をビルドし直して moripa-morinoco[bot] として PR のブランチにコミットする。
+# App のトークンでコミットするので CI が再実行され、成功すれば dependabot_auto_merge.yml がマージする。
+#
+# workflow_run は既定のブランチのワークフロー定義で動き、シークレットを読める。
+# PR のコード (pnpm install・build) はシークレットも書き込み権限も持たない build ジョブだけで動かし、
+# commit ジョブは成果物の ui/dist をコミットするだけで、PR のコードは実行しない。
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  # 手動で特定の PR の ui/dist を作り直す (書き込み権限のある人だけが実行できる)
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number whose ui/dist should be rebuilt
+        required: true
+        type: number
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-dist-${{ github.event.workflow_run.head_sha || inputs.pr }}
+  cancel-in-progress: false
+
+jobs:
+  # 対象の PR とコミットを決める
+  target:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Dependabot が push した PR の CI が失敗したときだけ動く。
+    # このワークフローのコミットで再実行された CI (actor が App) では動かさず、ビルドが揺れても繰り返さない
+    if: >-
+      github.event_name == 'workflow_dispatch' || (
+        github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion == 'failure' &&
+        github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+        github.event.workflow_run.head_repository.full_name == github.repository
+      )
+    permissions:
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.pr.outputs.pr }}
+      sha: ${{ steps.pr.outputs.sha }}
+      branch: ${{ steps.pr.outputs.branch }}
+    steps:
+      - name: Find the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          INPUT_PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = workflow_dispatch ]; then
+            pr="$INPUT_PR"
+          else
+            pr=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$HEAD_BRANCH" \
+              --jq '[.[] | select(.user.login == "dependabot[bot]")][0].number // empty')
+            if [ -z "$pr" ]; then
+              echo "No open Dependabot PR for $HEAD_BRANCH"
+              exit 0
+            fi
+          fi
+          info=$(gh api "repos/$REPO/pulls/$pr")
+          if [ "$(jq -r .state <<<"$info")" != open ] || [ "$(jq -r .head.repo.full_name <<<"$info")" != "$REPO" ]; then
+            echo "PR #$pr is not an open PR from this repository"
+            exit 0
+          fi
+          sha=$(jq -r .head.sha <<<"$info")
+          if [ "$EVENT" != workflow_dispatch ] && [ "$sha" != "$HEAD_SHA" ]; then
+            echo "PR #$pr head is $sha, not $HEAD_SHA; a newer run will decide"
+            exit 0
+          fi
+          {
+            echo "pr=$pr"
+            echo "sha=$sha"
+            echo "branch=$(jq -r .head.ref <<<"$info")"
+          } >>"$GITHUB_OUTPUT"
+
+  # PR のコードで ui/dist をビルドする (シークレットなし・読み取り専用)
+  build:
+    needs: target
+    if: needs.target.outputs.sha != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.target.outputs.sha }}
+          persist-credentials: false
+
+      # ci.yml の ui ジョブと同じ pnpm・Node でビルドし、同じハッシュのアセットを作る
+      # 既定のブランチのキャッシュを PR のコードで汚さないよう、キャッシュは使わない
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ui/viewer/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Build the viewer
+        working-directory: ui/viewer
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ui-dist
+          path: ui/dist
+          include-hidden-files: true
+          retention-days: 1
+
+  # ビルドした ui/dist を PR のブランチにコミットする (PR のコードは実行しない)
+  commit:
+    needs: [target, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.target.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ui-dist
+          path: ${{ runner.temp }}/ui-dist
+
+      - name: Replace ui/dist with the build
+        id: diff
+        env:
+          BUILT: ${{ runner.temp }}/ui-dist
+        run: |
+          set -euo pipefail
+          rm -rf ui/dist
+          mkdir -p ui/dist
+          cp -R "$BUILT"/. ui/dist/
+          git add -A -- ui/dist
+          if git diff --cached --quiet -- ui/dist; then
+            echo "ui/dist is already up to date"
+            echo "changed=false" >>"$GITHUB_OUTPUT"
+          else
+            git diff --cached --stat -- ui/dist
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      # GITHUB_TOKEN のコミットでは CI が再実行されないため、App のトークンを使う
+      - name: Create a GitHub App token
+        if: steps.diff.outputs.changed == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.MORINOPARTY_MERGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MORINOPARTY_MERGE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      # createCommitOnBranch で作ったコミットは GitHub が署名し、作者は moripa-morinoco[bot] になる
+      # expectedHeadOid により、その間に PR が更新されていればコミットしない
+      - name: Commit ui/dist to the pull request
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ needs.target.outputs.branch }}
+          HEAD_SHA: ${{ needs.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          payload="$RUNNER_TEMP/commit.json"
+          git diff --cached --name-status --no-renames -- ui/dist |
+            while IFS=$'\t' read -r status path; do
+              if [ "$status" = D ]; then
+                jq -n --arg path "$path" '{deletion: {path: $path}}'
+              else
+                jq -n --arg path "$path" --rawfile contents <(git show ":$path" | base64 -w0) \
+                  '{addition: {path: $path, contents: $contents}}'
+              fi
+            done |
+            jq -s --arg repo "$REPO" --arg branch "$BRANCH" --arg head "$HEAD_SHA" '{
+              query: "mutation($i:CreateCommitOnBranchInput!){createCommitOnBranch(input:$i){commit{oid url}}}",
+              variables: {i: {
+                branch: {repositoryNameWithOwner: $repo, branchName: $branch},
+                expectedHeadOid: $head,
+                message: {headline: "🔨 Rebuild ui/dist"},
+                fileChanges: {
+                  additions: [.[] | select(.addition) | .addition],
+                  deletions: [.[] | select(.deletion) | .deletion]
+                }
+              }}
+            }' >"$payload"
+          gh api graphql --input "$payload" --jq '.data.createCommitOnBranch.commit.url'
