@@ -25,3 +25,16 @@ updates:
         update-types:
           - "minor"
           - "patch"
+
+  # ビューア（ui/viewer の package.json と pnpm-lock.yaml）
+  # ビルド結果の ui/dist はコミットしているので、出力が変わる更新は CI の ui/dist の差分チェックで止まる。
+  # その PR は ui/viewer で pnpm run build し直した ui/dist を足してからマージする
+  - package-ecosystem: "npm"
+    directory: "/ui/viewer"
+    schedule:
+      interval: "weekly"
+    groups:
+      npm-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
