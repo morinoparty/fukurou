@@ -27,8 +27,8 @@ updates:
           - "patch"
 
   # ビューア（ui/viewer の package.json と pnpm-lock.yaml）
-  # ビルド結果の ui/dist はコミットしているので、出力が変わる更新は CI の ui/dist の差分チェックで止まる。
-  # その PR は ui/viewer で pnpm run build し直した ui/dist を足してからマージする
+  # ビルド結果の ui/dist はコミットしているので、出力が変わる更新は CI の ui/dist の差分チェックで一度失敗する。
+  # そのときは dependabot_ui_dist.yml が ui/dist をビルドし直して PR にコミットし、再実行された CI が成功すればマージされる
   - package-ecosystem: "npm"
     directory: "/ui/viewer"
     schedule:
