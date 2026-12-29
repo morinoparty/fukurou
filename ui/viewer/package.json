@@ -16,17 +16,17 @@
   },
   "dependencies": {
     "@morinoparty/chlorophyll-react": "1.1.1",
-    "@tanstack/react-router": "1.171.0",
+    "@tanstack/react-router": "1.172.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@pandacss/dev": "2.7.0",
-    "@pandacss/preset-base": "2.7.0",
+    "@pandacss/dev": "2.8.0",
+    "@pandacss/preset-base": "2.8.0",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-react": "6.4.0",
     "typescript": "7.1.2",
-    "vite": "8.4.4"
+    "vite": "8.4.6"
   }
 }
